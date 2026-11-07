@@ -81,6 +81,11 @@ std::string formatPortSettings(const PortSettings& s) {
     t += "; see_through: object | silhouette  (keyboard + mouse camera; object: a wall piece, pillar or character between\n";
     t += ";      the camera and the player turns see-through as a whole; silhouette: only where it covers the player)\n";
     t += std::string("see_through = ") + (s.seeThroughSilhouette ? "silhouette" : "object") + "\n";
+    // PORT: the film grain pass can be left out of the presented frame (the game still runs the effect)
+    t += "; film_grain: on | off  (on: the original's grainy screen noise; off: that pass is not drawn)\n";
+    t += std::string("film_grain = ") + (s.filmGrain ? "on" : "off") + "\n";
+    t += "; bloom: on | off  (on: the original's glow around bright things, drawn in the PS2's 128-row buffer; off: not drawn)\n";
+    t += std::string("bloom = ") + (s.bloom ? "on" : "off") + "\n";
     return t;
 }
 
@@ -117,6 +122,18 @@ bool applyPortSetting(std::string_view keyIn, std::string_view valueIn) {
     if (key == "voice") {
         if (value == "japanese" || value == "jp" || value == "undub") s.englishVoice = false;
         else if (value == "english" || value == "en" || value == "dub") s.englishVoice = true;
+        else return false;
+        return true;
+    }
+    if (key == "bloom") {   // PORT
+        if (value == "on" || value == "1" || value == "true") s.bloom = true;
+        else if (value == "off" || value == "0" || value == "false") s.bloom = false;
+        else return false;
+        return true;
+    }
+    if (key == "film_grain") {   // PORT
+        if (value == "on" || value == "1" || value == "true") s.filmGrain = true;
+        else if (value == "off" || value == "0" || value == "false") s.filmGrain = false;
         else return false;
         return true;
     }

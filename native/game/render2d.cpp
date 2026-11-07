@@ -133,7 +133,10 @@ int glyphCellBit(const ui::SpriteDraw& s, const Texture2D& t) {
 // as wide as the label needs (at least square), and the label in the game font (FUN_00112e80 glyph cells / EN
 // metrics). Alpha follows the sprite (textured glyph opacity = min(255 * A / 128, 255) / 128, so the untextured parts
 // use min(A * 255 / 128, 0x80)). All in raster units, so it is drawn at the window's resolution.
-void drawKeycap(const ui::SpriteDraw& s, const char* label, float dx, const Shader& shader, int locMode, const Texture2D& white) {
+// PORT (gamepad prompts): cap.round draws a circle of the glyph's height (an Xbox face button) and cap.ringRgb colours
+// the ring (0xBBGGRR, modulated by the sprite colour like a texel: 0x80 = as given) instead of the sprite's colour.
+void drawKeycap(const ui::SpriteDraw& s, const PromptCap& cap, float dx, const Shader& shader, int locMode, const Texture2D& white) {
+    const char* label = cap.label;
     const float h = s.hh * 2.0f, w = s.hw * 2.0f;
     const bool jp = ui::language() == 1;
     ui::TextRenderer& tr = ui::text();
@@ -155,14 +158,15 @@ void drawKeycap(const ui::SpriteDraw& s, const char* label, float dx, const Shad
     const float maxW = std::max(w * 2.6f, h * 2.6f);
     if (units * k + pad * 2.0f > maxW && units > 0.0f) k = (maxW - pad * 2.0f) / units;
     const float labelW = units * k;
-    const float boxW = std::max(std::max(w, h), labelW + pad * 2.0f), boxH = h;
+    const float boxW = cap.round ? h : std::max(std::max(w, h), labelW + pad * 2.0f), boxH = h;
     const float x0 = s.cx + dx - boxW * 0.5f, y0 = s.cy - boxH * 0.5f, x1 = x0 + boxW, y1 = y0 + boxH;
     const unsigned A = s.color >> 24;
     const unsigned aU = std::min(A * 255u / 128u, 0x80u);
     const unsigned rgb = s.color & 0xffffffu;
     auto chan = [&](int shift, float f) { return (unsigned char)std::min(255.0f, float((rgb >> shift) & 0xff) * f); };
     // perimeter of the rounded rectangle at radius r (4 segments per corner), clockwise from the top-left corner
-    const float b = std::max(0.75f, h * 0.075f), R = std::max(std::min(boxW, boxH) * 0.24f, b + 0.25f);
+    const float b = std::max(0.75f, h * 0.075f);
+    const float R = cap.round ? std::min(boxW, boxH) * 0.5f : std::max(std::min(boxW, boxH) * 0.24f, b + 0.25f);
     constexpr int kSeg = 4, kPts = (kSeg + 1) * 4;
     Vector2 outer[kPts], inner[kPts];
     const float ccx[4] = {x0 + R, x1 - R, x1 - R, x0 + R}, ccy[4] = {y0 + R, y0 + R, y1 - R, y1 - R};
@@ -188,8 +192,13 @@ void drawKeycap(const ui::SpriteDraw& s, const char* label, float dx, const Shad
         rlTexCoord2f(0, 0); rlVertex3f(p.x, p.y, s.z);
         rlTexCoord2f(0, 0); rlVertex3f(q.x, q.y, s.z);
     }
-    // border ring (glyph colour, a little dimmer)
-    const unsigned char br = chan(0, 0.8f), bg = chan(8, 0.8f), bb = chan(16, 0.8f), ba = (unsigned char)aU;
+    // border ring (glyph colour, a little dimmer; or the cap's own colour through the sprite colour)
+    auto ring = [&](int shift) {
+        const float mod = float((rgb >> shift) & 0xff) / 128.0f;
+        return (unsigned char)std::min(255.0f, float((cap.ringRgb >> shift) & 0xff) * mod);
+    };
+    const unsigned char br = cap.ringRgb != 0 ? ring(0) : chan(0, 0.8f), bg = cap.ringRgb != 0 ? ring(8) : chan(8, 0.8f),
+                        bb = cap.ringRgb != 0 ? ring(16) : chan(16, 0.8f), ba = (unsigned char)aU;
     for (int i = 0; i < kPts; ++i) {
         const int j = (i + 1) % kPts;
         const Vector2 tri[6] = {outer[i], outer[j], inner[i], inner[i], outer[j], inner[j]};
@@ -230,7 +239,7 @@ void drawKeycap(const ui::SpriteDraw& s, const char* label, float dx, const Shad
 }
 }  // namespace
 void setKeycapLabelProvider(KeycapLabelFn fn) { gKeycapFn = fn; }
-const char* keycapLabel(int padBit) { return gKeycapFn != nullptr ? gKeycapFn(padBit) : nullptr; }
+const PromptCap* keycapLabel(int padBit) { return gKeycapFn != nullptr ? gKeycapFn(padBit) : nullptr; }
 
 // orig FUN_001051d0 (work/decompiled/001051d0.c)
 void polygonSetVerts(Polygon2D& p, const PolyVert* src, const float* uv, uint32_t colour, uint16_t count, PolyVert* dst) {
@@ -591,12 +600,12 @@ void Renderer2D::drawSprites(int screenW, int screenH) {
                 continue;
             }
         }
-        // PORT keyboard button prompts: a PS2 button glyph is shown as the bound key while keyboard / mouse is active
-        // (keycapLabel null = the gamepad is active or nothing is bound: the original glyph below)
+        // PORT button prompts: a PS2 button glyph is shown as the bound key while keyboard / mouse is active, or as
+        // the bound Xbox button with a gamepad when PC SETTINGS says so (keycapLabel null = the original glyph below)
         if (textured && s.keepGlyph == 0 && gKeycapFn != nullptr) {
             if (const int bit = glyphCellBit(s, *t); bit != 0) {
-                if (const char* label = keycapLabel(bit); label != nullptr) {
-                    drawKeycap(s, label, sdx, shader_, locMode_, white_);
+                if (const PromptCap* cap = keycapLabel(bit); cap != nullptr && cap->label != nullptr) {
+                    drawKeycap(s, *cap, sdx, shader_, locMode_, white_);
                     continue;
                 }
             }

@@ -4,6 +4,7 @@
 #include "game/effects/effects_gl.hpp"
 #include "game/post/post_gl.hpp"
 #include "game/post/screen_effects.hpp"
+#include "game/present/present_config.hpp"   // PORT: film_grain / bloom = off skip passes k / i
 #include "game/ui/texture_registry.hpp"
 
 #include "raylib.h"
@@ -255,6 +256,7 @@ void PostRenderer::drawBloom(int screenW, int screenH) {
     const ScreenEffects::Frame& f = screenEffects().frame;
     const Texture2D* sub = ui::textures().texture(kTexSubtract);
     if (!f.bloom || !postGl().ready() || sub == nullptr || !postPassEnabled('i')) return;
+    if (!present::portSettings().bloom) return;   // PORT: PC SETTINGS > BLOOM = OFF (the state above still runs)
     const unsigned display = PostGl::activeFramebuffer();
     const Raster r = raster(screenW, screenH);
     ensureTargets(r);
@@ -333,6 +335,7 @@ void PostRenderer::drawNoise(int screenW, int screenH) {
     const ScreenEffects::Frame& f = screenEffects().frame;
     const Texture2D* noise = ui::textures().texture(kTexNoise);
     if (!f.noise || !postGl().ready() || noise == nullptr || !postPassEnabled('k')) return;
+    if (!present::portSettings().filmGrain) return;   // PORT: PC SETTINGS > FILM GRAIN = OFF (the state above still runs)
     const Raster r = raster(screenW, screenH);
     PostGl::Params p;
     // colour (1,1,1,+0xb8), depth test off, depth write off, colour mask (1,1,1,0), texture on, modulate, blend (4,5)

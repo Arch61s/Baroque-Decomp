@@ -16,12 +16,14 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File tools\package_release.ps1
   powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version 0.2.0 -Zip
+  powershell -ExecutionPolicy Bypass -File tools\package_release.ps1 -Version 0.3.2 -Zip -FFmpegRoot C:\path	ofmpeg-7.1-win64-lgpl-shared
 #>
 param(
     [string]$Version = "0.1.0",
     [string]$CMake = "",
     [string]$BuildDir = "",
     [string]$OutDir = "",
+    [string]$FFmpegRoot = "",     # prebuilt FFmpeg tree (BAROQUE_FFMPEG_ROOT); empty = the CMake cache / default
     [switch]$NoBuild,
     [switch]$Zip
 )
@@ -35,8 +37,10 @@ if ($BuildDir -eq "") { $BuildDir = Join-Path $root "build\release_pkg" }
 if ($OutDir -eq "") { $OutDir = Join-Path $root "dist\Baroque" }
 
 if (-not $NoBuild) {
+    $ffmpegArg = @()
+    if ($FFmpegRoot -ne "") { $ffmpegArg = @("-DBAROQUE_FFMPEG_ROOT=$FFmpegRoot") }
     & $CMake -S (Join-Path $root "native") -B $BuildDir -G "Visual Studio 17 2022" -A x64 `
-        -DBAROQUE_DEV_ASSET_FALLBACK=OFF "-DBAROQUE_PORT_VERSION=$Version"
+        -DBAROQUE_DEV_ASSET_FALLBACK=OFF "-DBAROQUE_PORT_VERSION=$Version" @ffmpegArg
     if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
     & $CMake --build $BuildDir --config Release --target Baroque-Native -- "/m" "/v:minimal"
     if ($LASTEXITCODE -ne 0) { throw "build failed" }
@@ -54,14 +58,22 @@ if ($subsystem -ne 2) { throw "Baroque.exe subsystem is $subsystem, expected 2 (
 # Keep anything the player created if OutDir is an existing install (assets, disc, save, ini, log); replace program files.
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 Copy-Item $exe (Join-Path $OutDir "Baroque.exe") -Force
-$dlls = @("avcodec-61.dll", "avutil-59.dll", "swscale-8.dll", "swresample-5.dll",
-          "libwebpmux.dll", "libwebp.dll", "libsharpyuv.dll",
-          "jxl.dll", "jxl_cms.dll", "jxl_threads.dll", "brotlidec.dll", "brotlienc.dll", "brotlicommon.dll",
-          "zlib1.dll")
-foreach ($d in $dlls) {
+# The FFmpeg DLLs the EXE loads (native/cmake/video.cmake copies them next to it). The first four are always needed;
+# the rest are the dependency closure of FFmpeg builds with separate codec DLLs (e.g. gyan.dev) and are copied when
+# the build used such a tree. A BtbN "lgpl-shared" build has no such closure (its dependencies are built in).
+$dllsRequired = @("avcodec-61.dll", "avutil-59.dll", "swscale-8.dll", "swresample-5.dll")
+$dllsOptional = @("libwebpmux.dll", "libwebp.dll", "libsharpyuv.dll",
+                  "jxl.dll", "jxl_cms.dll", "jxl_threads.dll", "brotlidec.dll", "brotlienc.dll", "brotlicommon.dll",
+                  "zlib1.dll")
+$dlls = @()
+foreach ($d in $dllsRequired + $dllsOptional) {
     $src = Join-Path $bin $d
-    if (-not (Test-Path $src)) { throw "missing runtime DLL $src" }
+    if (-not (Test-Path $src)) {
+        if ($dllsRequired -contains $d) { throw "missing runtime DLL $src" }
+        continue
+    }
     Copy-Item $src (Join-Path $OutDir $d) -Force
+    $dlls += $d
 }
 # PORT: 21:9 title / menu backdrop art (read from <exe>\widescreen); older art files are replaced
 $wideDir = Join-Path $OutDir "widescreen"
@@ -72,8 +84,13 @@ $pkg = Join-Path $root "tools\package"
 (Get-Content (Join-Path $pkg "README.txt") -Raw).Replace("@VERSION@", $Version) |
     Set-Content -Encoding ASCII (Join-Path $OutDir "README.txt")
 Copy-Item (Join-Path $pkg "THIRD_PARTY_NOTICES.txt") $OutDir -Force
-$raylibLicense = Join-Path $root "..\Simple 2000s DX  DECOMP\PingPong\build\toolchain\_deps\raylib-src\LICENSE"
+# raylib's zlib licence: the copy CMake fetched for this build (FetchContent), else the older sibling toolchain
+$raylibLicense = Join-Path $BuildDir "_deps\raylib-src\LICENSE"
+if (-not (Test-Path $raylibLicense)) {
+    $raylibLicense = Join-Path $root "..\Simple 2000s DX  DECOMP\PingPong\build\toolchain\_deps\raylib-src\LICENSE"
+}
 if (Test-Path $raylibLicense) { Copy-Item $raylibLicense (Join-Path $OutDir "raylib_LICENSE.txt") -Force }
+else { Write-Warning "raylib LICENSE not found; raylib_LICENSE.txt not included" }
 
 # Never ship game data or developer leftovers
 foreach ($bad in @("assets", "disc")) {

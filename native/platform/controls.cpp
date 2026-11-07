@@ -190,7 +190,9 @@ std::string formatControls(const Controls& c) {
          "; MIDDLE_LEFT (Select/Back), MIDDLE (guide), MIDDLE_RIGHT (Start), LEFT_THUMB, RIGHT_THUMB\n"
       << "enabled = " << (c.gamepadEnabled ? 1 : 0) << "\n"
       << "index = " << c.gamepadIndex << "                 ; -1 = first connected gamepad, else 0..3\n"
-      << "trigger_threshold = " << fmtFloat(c.triggerThreshold) << " ; analog trigger travel (0..1) that holds L2 / R2\n";
+      << "trigger_threshold = " << fmtFloat(c.triggerThreshold) << " ; analog trigger travel (0..1) that holds L2 / R2\n"
+      << "prompts = " << (c.padPrompts == 1 ? "xbox" : (c.padPrompts == 2 ? "auto" : "playstation"))
+      << "   ; button pictures with a gamepad: playstation (the original), xbox, auto (xbox for an Xbox / XInput pad)\n";
     for (int i = 0; i < kButtonInputs; ++i) o << kInputNames[i] << " = " << joinCodes(c.bind[i].pad, kMaxPadButtons, &padName) << "\n";
     o << "\n[aim]\n"   // PORT keyboard + mouse attacks (game/aim_assist.*)
          "; Keyboard + mouse only (while the mouse orbit camera is in use); a gamepad always plays exactly like the PS2.\n"
@@ -242,6 +244,10 @@ Controls parseControls(const std::string& text, std::string* warnings) {
             else if (key == "enabled") c.gamepadEnabled = parseBool(val);
             else if (key == "index") c.gamepadIndex = std::atoi(val.c_str());
             else if (key == "trigger_threshold") c.triggerThreshold = static_cast<float>(std::atof(val.c_str()));
+            else if (key == "prompts") {   // PORT gamepad button prompts
+                const std::string v = upper(val);
+                c.padPrompts = (v == "XBOX" || v == "1") ? 1 : ((v == "AUTO" || v == "2") ? 2 : 0);
+            }
             else if (warnings) *warnings += where + ": unknown name '" + key + "'\n";
         } else if (section == "AIM") {   // PORT keyboard + mouse attacks (game/aim_assist.*)
             const std::string v = upper(val);

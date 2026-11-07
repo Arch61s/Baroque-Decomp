@@ -790,6 +790,9 @@ void playerControl(PlayerControl& ctl, Chr& chr) {
             ctl.camera->world->controlFlags = ctl.flags;
             ctl.camera->world->controlRotLock = int32_t(ctl.lock);
             ctl.camera->world->holdingObject = playerAiming(ctl);
+            // FUN_0015dc60(n) inside FUN_0013d970 tests bit n of uRam0051af68, which is the option block's camera
+            // word (0x51af30 + 0x38 = options().camera, toggled by Game Config > CAMERA SETTING).
+            ctl.camera->world->optionFlags = options().camera;
         }
         ctl.camera->inputFromPad(pad().port[0]);
     }

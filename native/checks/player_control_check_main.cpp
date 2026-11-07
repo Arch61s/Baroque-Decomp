@@ -287,6 +287,31 @@ int main() {
     if (cam.tun.dist != 300.0f || cam.tun.height != 185.0f) fail("dungeon camera preset");
     expectAction(pc, "WT01_H1");
 
+    // 13. PORT regression (GitHub issue: the controller ignored CAMERA SETTING): the Game Config camera word
+    // (uRam0051af68 = options().camera) must reach the camera's controller input through CameraWorld::optionFlags.
+    // A full right-stick push yaws by +2 (FUN_0013d970: ((1 - 0.5) / 0.5) * 2 * mag) and by -2 with LEFT-RIGHT reversed.
+    std::printf("-- camera reverse option (right stick)\n");
+    auto rightStickYaw = [&](uint32_t camOpt) {
+        options().camera = camOpt;
+        cam.yawDelta = 0.0f;
+        PadPort& p = pad().port[0];
+        p.held = p.pressed = p.released = p.repeat = 0;
+        p.lstick[0] = p.lstick[1] = p.lstick[2] = 0.0f;
+        p.rstick[0] = 1.0f; p.rstick[1] = 0.0f; p.rstick[2] = 1.0f;
+        playerControl(ctl, pc);
+        p.rstick[0] = p.rstick[2] = 0.0f;
+        ++g_tick;
+        return cam.yawDelta;
+    };
+    const float yawNormal = rightStickYaw(0), yawReversed = rightStickYaw(2);
+    std::printf("right stick yaw: normal %.3f reversed %.3f optionFlags %u\n", yawNormal, yawReversed, camWorld.optionFlags);
+    if (camWorld.optionFlags != 2) fail("options().camera not passed to CameraWorld::optionFlags");
+    if (yawNormal != 2.0f) fail("right stick yaw " + std::to_string(yawNormal) + " != 2");
+    if (yawReversed != -2.0f) fail("reversed right stick yaw " + std::to_string(yawReversed) + " != -2");
+    options().camera = 0;
+    g_prevHeld = 0;
+    cam.yawDelta = 0.0f;
+
     // 12. dead: no input
     std::printf("-- dead\n");
     pc.status.block.hp = 0;

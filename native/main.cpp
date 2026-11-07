@@ -686,19 +686,20 @@ int main(int argc, char** argv) {
     bool mouseLocked = false;
     // PORT (cursor through scene changes / movies): heldCapture = the mouse-look capture is kept although the Game
     // scene is not running this frame (Game -> Game floor reload, Game <-> Ending story movie); its first live frame
-    // drops the mouse delta. movieCursorHidden = the free cursor is hidden (HideCursor) while a movie plays.
-    bool heldCapture = false, movieCursorHidden = false;
+    // drops the mouse delta. freeCursorHidden = the free cursor is hidden (HideCursor) while a movie plays or while a
+    // gamepad is the last-used input device (PORT gamepad: no OS cursor over a controller player's menus).
+    bool heldCapture = false, freeCursorHidden = false;
     auto captureCursor = [&] {
         DisableCursor();
         mouseLocked = true;
-        movieCursorHidden = false;   // DisableCursor replaces the hidden mode
+        freeCursorHidden = false;   // DisableCursor replaces the hidden mode
         platform::setMouseLookCaptured(true);
     };
     auto releaseCursor = [&] {
         EnableCursor();
         mouseLocked = false;
         heldCapture = false;
-        movieCursorHidden = false;   // EnableCursor shows the cursor
+        freeCursorHidden = false;   // EnableCursor shows the cursor
         platform::setMouseLookCaptured(false);
     };
     bool userReleased = false;   // PORT: sticky cursor release (controls().releaseCursorKey)
@@ -729,7 +730,7 @@ int main(int argc, char** argv) {
         if (!focused) {
             const bool wasCaptured = mouseLocked;
             if (mouseLocked) releaseCursor();   // never keep the cursor clipped / hidden
-            if (movieCursorHidden) { ShowCursor(); movieCursorHidden = false; }   // PORT: nor hidden for a movie
+            if (freeCursorHidden) { ShowCursor(); freeCursorHidden = false; }   // PORT: nor hidden for a movie / gamepad
             focusHold = true;
             platform::setInputBlocked(true, false);   // PORT: no background gamepad
             platform::log("focus: lost" + at + ": cursor " + (wasCaptured ? "released" : "already free") +
@@ -868,12 +869,17 @@ int main(int argc, char** argv) {
         // PORT: a movie with a free cursor (title attract movie, EVENT LIST movies, or a story movie reached with the
         // cursor released) hides the OS cursor while it plays; a click still skips it. Shown again when the movie ends,
         // a menu wants the cursor or the window loses the focus.
+        // PORT (gamepad): the free cursor is hidden as well while a gamepad is the last-used input device, so it does
+        // not sit on the menus of a controller player (it used to pop up at every menu and settings page). Moving or
+        // clicking the mouse makes the mouse the last device again (platform::inputHostFrame) and the cursor returns.
         if (!mouseLocked && (shotPath == nullptr || simFocusOn)) {
-            const bool hide = game::movieActive() != nullptr && winFocused && !game::ui::mouse::wantsCursor();
-            if (hide != movieCursorHidden) {
+            const bool movie = game::movieActive() != nullptr && !game::ui::mouse::wantsCursor();
+            const bool pad = platform::lastInputGamepad();
+            const bool hide = winFocused && (movie || pad);
+            if (hide != freeCursorHidden) {
                 if (hide) HideCursor(); else ShowCursor();
-                movieCursorHidden = hide;
-                logCursor(hide ? "free cursor hidden (movie)" : "free cursor shown (movie over)");
+                freeCursorHidden = hide;
+                logCursor(hide ? (movie ? "free cursor hidden (movie)" : "free cursor hidden (gamepad)") : "free cursor shown");
             }
         }
         platform::inputHostFrame();   // PORT: tap latching + wheel queue (CONTROLS_NATIVE.md), once per host frame

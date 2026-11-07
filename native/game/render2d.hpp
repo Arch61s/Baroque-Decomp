@@ -32,13 +32,20 @@ ScreenLayout screenLayout(int screenW, int screenH);
 // from the left / right screen edge
 enum : int { kAnchorCentre = 0, kAnchorLeft = 1, kAnchorRight = 2 };
 
-// PORT keyboard button prompts (game/ui/key_prompt.*, Baroque-Native only): the provider returns the keycap label of a
-// PS2 pad bit (SCE_PAD 0x1..0x8000) or nullptr to keep the original glyph. Without a provider (the check targets)
-// keycapLabel is always nullptr. drawSprites presents every PS2 button glyph cell (FUN_00166eb0, table 0x491ef0) whose
-// label is non-null as a keycap at the glyph's place, size and alpha (ui::Sprite::keepGlyph opts a sprite out).
-using KeycapLabelFn = const char* (*)(int padBit);
+// PORT button prompts (game/ui/key_prompt.*, Baroque-Native only): the provider returns the cap to draw for a PS2 pad
+// bit (SCE_PAD 0x1..0x8000) or nullptr to keep the original glyph: a keyboard keycap while keyboard / mouse is in use,
+// an Xbox button (PC SETTINGS > BUTTON PROMPTS) while a gamepad is. Without a provider (the check targets) keycapLabel
+// is always nullptr. drawSprites presents every PS2 button glyph cell (FUN_00166eb0, table 0x491ef0) whose cap is
+// non-null at the glyph's place, size and alpha (ui::Sprite::keepGlyph opts a sprite out).
+struct PromptCap {
+    const char* label = nullptr;   // in the game font (TextRenderer ASCII map)
+    uint32_t ringRgb = 0;          // border colour 0xBBGGRR (sprite colour 0x80 = as given), 0 = the sprite's own colour
+    bool round = false;            // a circle (Xbox face button) instead of the rounded keycap box
+    bool gamepad = false;          // names a gamepad button (text next to it says "button", not "key")
+};
+using KeycapLabelFn = const PromptCap* (*)(int padBit);
 void setKeycapLabelProvider(KeycapLabelFn fn);
-const char* keycapLabel(int padBit);
+const PromptCap* keycapLabel(int padBit);
 
 // Polygon node of the layer 0x4e6990 (0x3c bytes, allocated by FUN_00114c30 into the untextured list 0x4e699c by
 // FUN_00113c60(0x4e6990, 0x129, 0)). Emitted by FUN_00104100 as one GS triangle strip: vertex i = position +

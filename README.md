@@ -56,12 +56,14 @@ All optional, in **PC Settings** (title screen → Option, or in game: item scre
 - **Widescreen**: 16:9 and 21:9 (or the original 4:3), with the HUD at the screen edges or in its original place.
 - **Frame rate**: 60 / 120 / 144 / unlimited / VSync, with smooth in-between frames. The game itself still runs at its original 30 ticks per second.
 - **Keyboard and mouse**: a free mouse camera, rebindable keys and mouse buttons, and optional aim assist for mouse attacks.
-- **Button prompts follow your input.** Use the keyboard and every on-screen button shows your key. Touch the controller and the original PS2 buttons come back right away.
+- **Button prompts follow your input.** Use the keyboard and every on-screen button shows your key. Touch the controller and the original PS2 buttons come back right away, or pick Xbox buttons under *Button Prompts*.
+- **Film grain** can be switched off. It is on by default, as in the original.
+- **Bloom** can be switched off as well. On by default.
 - **Mouse menus**: hover and click in the menus.
 - **Window**: windowed or borderless fullscreen (Alt+Enter), pause and mute while the game is in the background.
 - **Saves** are files next to the game, not a memory card.
 
-A controller works just like on the PS2. The mouse camera turns itself off while you play with a controller.
+A controller works just like on the PS2, including the original *Camera Setting* under Game Config (up/down and left/right reverse). The mouse camera turns itself off and the mouse cursor stays hidden while you play with a controller; move the mouse and it is back.
 
 ## Building from source
 

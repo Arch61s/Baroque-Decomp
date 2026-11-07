@@ -1313,12 +1313,14 @@ void ItemScreen::tick(ItemSystem& sys, const ItemScreenEnv& env, bool hasPlayer,
             t.z = 0.0f;
             t.color = kTextGrey + fade_ * 0x1000000u;
             const char* caption = sys.game->str(0x2e);
-            // PORT keyboard button prompts: while keyboard / mouse is active "SELECT button" names the PC key bound to
-            // SELECT instead ("M key: GAME CONFIG"); the text after the full-width colon 0x8146 is the original's
+            // PORT button prompts: while keyboard / mouse is active "SELECT button" names the PC key bound to SELECT
+            // instead ("M key: GAME CONFIG"), with Xbox prompts the Xbox button ("View button: GAME CONFIG"); the text
+            // after the full-width colon 0x8146 is the original's
             char keyCaption[160];
-            if (const char* key = keycapLabel(0x100); key != nullptr) {
+            if (const PromptCap* key = keycapLabel(0x100); key != nullptr && key->label != nullptr) {
                 if (const char* colon = std::strstr(caption, "\x81\x46"); colon != nullptr) {
-                    std::snprintf(keyCaption, sizeof keyCaption, "%s%s%s", key, sys.game->language() == 1 ? "" : " key", colon);
+                    const char* kind = sys.game->language() == 1 ? "" : (key->gamepad ? " button" : " key");
+                    std::snprintf(keyCaption, sizeof keyCaption, "%s%s%s", key->label, kind, colon);
                     caption = keyCaption;
                 }
             }

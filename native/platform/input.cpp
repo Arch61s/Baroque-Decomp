@@ -180,10 +180,12 @@ void mouseLookDegrees(float dxPixels, float dyPixels, float* yawDeg, float* pitc
 // PORT: free mouse camera mode (controls.hpp).
 namespace {
 bool gLastGamepad = false;   // last input device: true = gamepad, false = keyboard / mouse (start: keyboard / mouse)
+int gMouseSettle = 0;        // PORT (gamepad): host frames after a cursor capture / release whose mouse delta is ignored
 int gFreeCamOverride = -1;   // test override (main.cpp --shot runs default to the original camera)
 }
 bool lastInputGamepad() { return gLastGamepad; }
 void setLastInputGamepad(bool gamepad) { gLastGamepad = gamepad; }
+int activeGamepadIndex() { ensureLoaded(); return activeGamepad(gControls); }
 void setFreeCameraOverride(int mode) { gFreeCamOverride = mode; }
 bool freeCameraEnabled() {
     ensureLoaded();
@@ -219,7 +221,11 @@ void inputHostFrame() {
     {   // PORT: last input device for the free mouse camera (freeCameraEnabled)
         bool kbm = false, pad = false;
         for (int i = 0; i < IN_COUNT && !kbm; ++i) kbm = anyKeyDown(c.bind[i]);
-        if (captured) {
+        // PORT (gamepad): the mouse counts with a free cursor too (main.cpp hides it while a gamepad is the last
+        // device; a move or click brings it back). Not on the frames right after a capture / release: raylib puts
+        // the cursor back where it was, which reads as a move.
+        if (gMouseSettle > 0) --gMouseSettle;
+        else if (captured || !gBlocked) {
             const Vector2 md = GetMouseDelta();
             if (md.x != 0.0f || md.y != 0.0f) kbm = true;
             for (int m = MB_LEFT; m <= MB_BACK && !kbm; ++m) kbm = mouseButtonDown(m);
@@ -251,7 +257,10 @@ void setInputBlocked(bool blocked, bool gamepad) {
     if (blocked) { gLatched = 0; gWheelUp = gWheelDown = 0; gWheelGap = false; }
 }
 void swallowMouseUntilRelease() { gMouseSwallow = true; }
-void setMouseLookCaptured(bool captured) { gMouseLook = captured; }
+void setMouseLookCaptured(bool captured) {
+    if (gMouseLook != captured) gMouseSettle = 2;   // PORT (gamepad): see the last-device block of inputHostFrame
+    gMouseLook = captured;
+}
 bool mouseSwallowed() { return gMouseSwallow; }
 void swallowKeyUntilRelease(int key) {
     if (key == 0 || keySwallowed(key)) return;

@@ -15,6 +15,10 @@
 //   pause_unfocused = off | on                            game logic stops while another window is active (movies
 //                                                         keep playing); implies mute
 //   background_gamepad = off | on                         gamepad still drives the game while another window is active
+//   film_grain     = on | off                             the original's film grain pass (screen effect k,
+//                                                         FUN_0010fb90) drawn (on, the original) or skipped
+//   bloom          = on | off                             the original's bloom pass (screen effect i, FUN_0010e0c0)
+//                                                         drawn (on, the original) or skipped
 // The PC SETTINGS page (game/ui/page_pc_settings.cpp) edits these live and saves them with savePortSettings().
 #include <filesystem>
 #include <string>
@@ -33,6 +37,8 @@ struct PortSettings {
     float windowAspect = 16.0f / 9.0f;   // initial window shape (window_aspect; clamped to [4:3, max_aspect])
     bool borderless = false;             // window = borderless (borderless fullscreen window)
     bool seeThroughSilhouette = false;   // PORT: see_through = object | silhouette
+    bool filmGrain = true;               // PORT: film_grain = on | off (the game logic still runs the effect)
+    bool bloom = true;                   // PORT: bloom = on | off (the game logic still runs the effect)
 };
 // max_aspect = auto: no practical cap (the presented area follows the window up to 32:9)
 constexpr float kAutoAspect = 32.0f / 9.0f;

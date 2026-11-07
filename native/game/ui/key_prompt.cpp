@@ -3,7 +3,8 @@
 #include "platform/controls.hpp"
 #include "platform/input.hpp"
 #include "raylib.h"
-// PORT: the whole file is port-only (keyboard button prompts, see key_prompt.hpp).
+#include <cctype>
+// PORT: the whole file is port-only (keyboard and gamepad button prompts, see key_prompt.hpp).
 namespace baroque::game::ui {
 namespace {
 struct KeyLabel { int key; const char* label; };
@@ -22,6 +23,36 @@ const KeyLabel kKeyLabels[] = {
     {KEY_KP_ADD, "Num+"}, {KEY_KP_EQUAL, "Num="},
 };
 std::string gLabels[16];
+PromptCap gCaps[16];
+// Xbox button of a raylib GamepadButton (the controls.ini [gamepad] bindings name these). Ring colours 0xBBGGRR:
+// A green, B red, X blue, Y yellow; the rest keep the sprite's colour in the keycap box.
+struct XboxCap { int button; const char* label; uint32_t ring; bool round; };
+const XboxCap kXboxCaps[] = {
+    {GAMEPAD_BUTTON_RIGHT_FACE_DOWN, "A", 0x45be6c, true},
+    {GAMEPAD_BUTTON_RIGHT_FACE_RIGHT, "B", 0x3a45d6, true},
+    {GAMEPAD_BUTTON_RIGHT_FACE_LEFT, "X", 0xde8e3e, true},
+    {GAMEPAD_BUTTON_RIGHT_FACE_UP, "Y", 0x4cc9f2, true},
+    {GAMEPAD_BUTTON_LEFT_TRIGGER_1, "LB", 0, false}, {GAMEPAD_BUTTON_LEFT_TRIGGER_2, "LT", 0, false},
+    {GAMEPAD_BUTTON_RIGHT_TRIGGER_1, "RB", 0, false}, {GAMEPAD_BUTTON_RIGHT_TRIGGER_2, "RT", 0, false},
+    {GAMEPAD_BUTTON_LEFT_THUMB, "LS", 0, false}, {GAMEPAD_BUTTON_RIGHT_THUMB, "RS", 0, false},
+    {GAMEPAD_BUTTON_MIDDLE_LEFT, "View", 0, false}, {GAMEPAD_BUTTON_MIDDLE_RIGHT, "Menu", 0, false},
+    {GAMEPAD_BUTTON_MIDDLE, "Guide", 0, false},
+    {GAMEPAD_BUTTON_LEFT_FACE_UP, "Up", 0, false}, {GAMEPAD_BUTTON_LEFT_FACE_DOWN, "Down", 0, false},
+    {GAMEPAD_BUTTON_LEFT_FACE_LEFT, "Left", 0, false}, {GAMEPAD_BUTTON_LEFT_FACE_RIGHT, "Right", 0, false},
+};
+}
+
+bool xboxPromptsActive() {
+    const int mode = platform::controls().padPrompts;
+    if (mode == 1) return true;
+    if (mode != 2) return false;
+    const int gp = platform::activeGamepadIndex();
+    if (gp < 0) return false;
+    const char* name = GetGamepadName(gp);
+    if (name == nullptr) return false;
+    std::string n = name;
+    for (char& ch : n) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return n.find("xbox") != std::string::npos || n.find("x-box") != std::string::npos || n.find("xinput") != std::string::npos;
 }
 
 std::string keycapKeyName(int key) {
@@ -48,19 +79,31 @@ std::string keycapMouseName(int m) {
     }
 }
 
-const char* keyPromptLabel(int padBit) {
-    if (platform::lastInputGamepad()) return nullptr;   // gamepad active: the original PS2 glyph
+const PromptCap* keyPromptLabel(int padBit) {
     int input = -1;
     for (int i = 0; i < platform::kButtonInputs; ++i) if (padBit == (1 << i)) input = i;
     if (input < 0) return nullptr;
     const platform::InputBinding& b = platform::controls().bind[input];
+    PromptCap cap;
     std::string label;
-    for (int k : b.keys) if (k != 0) { label = keycapKeyName(k); break; }   // the first bound key (controls.ini order)
-    if (label.empty())
-        for (int m : b.mouse) if (m != 0) { label = keycapMouseName(m); break; }   // else the first mouse input
-    if (label.empty()) return nullptr;   // nothing on keyboard / mouse: keep the PS2 glyph
+    if (platform::lastInputGamepad()) {
+        if (!xboxPromptsActive()) return nullptr;   // gamepad active, PlayStation prompts: the original PS2 glyph
+        cap.gamepad = true;
+        int button = 0;
+        for (int pb : b.pad) if (pb != 0) { button = pb; break; }   // the first bound gamepad button
+        for (const XboxCap& x : kXboxCaps)
+            if (x.button == button) { label = x.label; cap.ringRgb = x.ring; cap.round = x.round; break; }
+        if (label.empty()) return nullptr;   // nothing on the gamepad: keep the PS2 glyph
+    } else {
+        for (int k : b.keys) if (k != 0) { label = keycapKeyName(k); break; }   // the first bound key (controls.ini order)
+        if (label.empty())
+            for (int m : b.mouse) if (m != 0) { label = keycapMouseName(m); break; }   // else the first mouse input
+        if (label.empty()) return nullptr;   // nothing on keyboard / mouse: keep the PS2 glyph
+    }
     gLabels[input] = label;
-    return gLabels[input].c_str();
+    cap.label = gLabels[input].c_str();
+    gCaps[input] = cap;
+    return &gCaps[input];
 }
 
 namespace {

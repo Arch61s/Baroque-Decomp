@@ -50,6 +50,9 @@ struct Controls {
     bool gamepadEnabled = true;
     int gamepadIndex = -1;            // -1 = first connected gamepad, else raylib gamepad 0..3
     float triggerThreshold = 0.3f;    // analog trigger travel (0..1) that counts as L2/R2 held
+    int padPrompts = 0;               // PORT: [gamepad] prompts: 0 playstation (the original glyphs), 1 xbox (the bound
+                                      // Xbox button drawn in the keycap style, game/ui/key_prompt.*), 2 auto (xbox
+                                      // when the gamepad's name says Xbox / XInput)
     int releaseCursorKey = 0x122;     // KEY_F1: toggles the captured mouse-look cursor (main.cpp)
     // PORT keyboard + mouse attacks (game/aim_assist.*; only while the free mouse camera is active, never on a pad):
     int aimAssist = 1;                // [aim] aim_assist: 0 off, 1 subtle, 2 strong
@@ -72,6 +75,7 @@ void mouseLookDegrees(float dxPixels, float dyPixels, float* yawDeg, float* pitc
 // override is set (setFreeCameraOverride: -1 none, 1 on, 2 off).
 bool lastInputGamepad();
 void setLastInputGamepad(bool gamepad);   // PORT (media captures): --input-device
+int activeGamepadIndex();                 // raylib gamepad the bindings read (controls.ini index), -1 = none connected
 bool freeCameraEnabled();
 void setFreeCameraOverride(int mode);
 // PORT (window focus, main.cpp / PC_SETTINGS.md "Window focus"): setInputBlocked(true) while the window is unfocused

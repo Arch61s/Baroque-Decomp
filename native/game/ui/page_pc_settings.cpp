@@ -172,8 +172,8 @@ protected:
 
 // ---- PC SETTINGS ---------------------------------------------------------------------------------------------------
 enum Line {
-    kHeadDisplay, kWindowMode, kFrameRate, kInterp, kAspect, kHud, kVoice,
-    kHeadControls, kMouseCam, kMouseSpeed, kInvertX, kInvertY, kAimAssist, kAttackDir, kBindings, kDefaults,
+    kHeadDisplay, kWindowMode, kFrameRate, kInterp, kAspect, kHud, kGrain, kBloom, kVoice,
+    kHeadControls, kMouseCam, kMouseSpeed, kInvertX, kInvertY, kAimAssist, kAttackDir, kPadPrompts, kBindings, kDefaults,
     kLineCount
 };
 enum Kind { kHead, kList, kSelect, kSlider, kPage, kAction };
@@ -194,6 +194,8 @@ const LineDef kLines[kLineCount] = {
     {kList, "ASPECT RATIO", "Screen shape. 4:3 is the original; 16:9 and 21:9\nshow more. Auto fills the window", 4,
      {"Auto", "16:9", "21:9", "4:3"}},
     {kList, "HUD LAYOUT", "Edge: HUD at the screen edges.\n4:3: HUD where the original had it", 2, {"Edge", "4:3"}},
+    {kList, "FILM GRAIN", "The grainy screen noise of the original.\nOFF leaves it out of the picture", 2, {"ON", "OFF"}},
+    {kList, "BLOOM", "The glow around bright things. It is drawn at the PS2's\nlow resolution; OFF leaves it out of the picture", 2, {"ON", "OFF"}},
     {kList, "VOICES", "Language of the spoken dialogue.\nThe text stays English", 2, {"Japanese", "English"}},
     // PORT: no background options; the game always pauses (and mutes) while another window is active
     {kHead, "CAMERA & CONTROLS", "", 0, {}},
@@ -206,6 +208,8 @@ const LineDef kLines[kLineCount] = {
      {"OFF", "Subtle", "Strong"}},
     {kList, "ATTACK DIRECTION", "Camera: mouse attacks go where the camera looks.\nCharacter: where the character faces", 2,
      {"Camera", "Character"}},
+    {kList, "BUTTON PROMPTS", "Button pictures shown with a controller. Original:\nthe PlayStation buttons. Auto: by the pad's name", 3,
+     {"Original", "Xbox", "Auto"}},
     {kPage, "KEY BINDINGS", "Change the keyboard keys and mouse buttons", 0, {}},
     {kAction, nullptr, nullptr, 0, {}},   // "Default Settings" (str 0x38 / help 0x42)
 };
@@ -232,6 +236,8 @@ int getValue(int l) {
     case kInterp: return s.interpolation ? 0 : 1;
     case kAspect: return nearestIndex(kAspects, 4, std::min(s.maxAspect, present::kAutoAspect));
     case kHud: return s.classicHud ? 1 : 0;
+    case kGrain: return s.filmGrain ? 0 : 1;
+    case kBloom: return s.bloom ? 0 : 1;
     case kVoice: return audio::japaneseVoicesActive() ? 0 : 1;   // the voices playing (a missing language falls back)
     case kMouseCam: return c.freeCamera;
     case kMouseSpeed: return nearestIndex(kSpeedScale, 11, c.mouseSensX / kSensX);
@@ -239,6 +245,7 @@ int getValue(int l) {
     case kInvertY: return c.mouseInvertY ? 1 : 0;
     case kAimAssist: return static_cast<int>(aimAssistLevel());
     case kAttackDir: return cameraRelativeAttacks() ? 0 : 1;
+    case kPadPrompts: return c.padPrompts;
     default: return 0;
     }
 }
@@ -252,6 +259,8 @@ void setValue(int l, int v) {
     case kInterp: s.interpolation = v == 0; break;
     case kAspect: s.maxAspect = kAspects[v]; break;
     case kHud: s.classicHud = v != 0; break;
+    case kGrain: s.filmGrain = v == 0; break;
+    case kBloom: s.bloom = v == 0; break;
     case kVoice:
         s.englishVoice = v != 0;
         audio::setEnglishVoiceArchive(s.englishVoice);   // PORT (voice language): applied live
@@ -263,6 +272,7 @@ void setValue(int l, int v) {
     case kInvertY: c.mouseInvertY = v != 0; platform::setControls(c); break;
     case kAimAssist: setAimAssistLevel(static_cast<AimAssistLevel>(v), false); break;
     case kAttackDir: setCameraRelativeAttacks(v == 0, false); break;
+    case kPadPrompts: c.padPrompts = v; platform::setControls(c); break;
     default: break;
     }
 }
@@ -396,6 +406,7 @@ private:
         platform::Controls c = platform::controls();
         c.freeCamera = bakCtl_.freeCamera; c.mouseSensX = bakCtl_.mouseSensX; c.mouseSensY = bakCtl_.mouseSensY;
         c.mouseInvertX = bakCtl_.mouseInvertX; c.mouseInvertY = bakCtl_.mouseInvertY;
+        c.padPrompts = bakCtl_.padPrompts;
         platform::setControls(c);
         setAimAssistLevel(bakAim_, false);
         setCameraRelativeAttacks(bakAtk_, false);
@@ -487,6 +498,7 @@ private:
             platform::Controls cur = platform::controls();
             cur.freeCamera = d.freeCamera; cur.mouseSensX = d.mouseSensX; cur.mouseSensY = d.mouseSensY;
             cur.mouseInvertX = d.mouseInvertX; cur.mouseInvertY = d.mouseInvertY;
+            cur.padPrompts = d.padPrompts;
             platform::setControls(cur);
             setAimAssistLevel(AimAssistLevel::Subtle, false);
             setCameraRelativeAttacks(true, false);
