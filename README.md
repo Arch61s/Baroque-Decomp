@@ -59,6 +59,7 @@ All optional, in **PC Settings** (title screen → Option, or in game: item scre
 - **Button prompts follow your input.** Use the keyboard and every on-screen button shows your key. Touch the controller and the original PS2 buttons come back right away, or pick Xbox buttons under *Button Prompts*.
 - **Film grain** can be switched off. It is on by default, as in the original.
 - **Bloom** can be switched off as well. On by default.
+- **Sharp at any resolution**: the Outer World's distance blur and the film grain are drawn for your screen instead of the PS2's low-resolution buffers, with the same look and no glow bleeding around characters. Always on, nothing to set.
 - **Mouse menus**: hover and click in the menus.
 - **Window**: windowed or borderless fullscreen (Alt+Enter), pause and mute while the game is in the background.
 - **Saves** are files next to the game, not a memory card.

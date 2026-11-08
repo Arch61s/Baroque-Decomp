@@ -14,6 +14,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <vector>
 
 namespace baroque::game::post {
 
@@ -33,6 +34,9 @@ struct Gl {
     Target tex6;      // +0x18: 128x128 texture (Wv/4 x 128)
     Target tex7;      // +0x1c: 256x256 texture (Wv/2 x 256)
     Target exi;       // PORT: 512x512 frame copy handed to the EXI renderer (texture slot 1)
+    Target dofSrc;    // PORT (dofScale): +0x1c at k x the original size
+    Target dofTmp;    // PORT (dofScale): horizontal half of the compensating blur
+    Target dofRt;     // PORT (dofScale): +0x8 at k x the original size (the bloom keeps gGl.rt)
 };
 Gl gGl;
 
@@ -99,10 +103,11 @@ void fullQuad(unsigned tex, bool srcIsTarget, const TexXf& m, GsColor c, PostGl:
 // UV spans, no extra GS sample-point shift (the XY bias already centres the pixels).
 // UNVERIFIED: TEX1 filter of that sprite (bilinear assumed); the flip direction of the stored copy (only the size
 // and sign of the 0.5-row bias depend on it).
-void copyScreenTo(const Target& dst) {
+void copyScreenTo(const Target& dst, bool keepAlpha = false) {
     PostGl::bind(dst.fbo, dst.w, dst.h);
     PostGl::Params p;
     p.mask = {true, true, true, true};
+    p.texAlpha8 = keepAlpha;   // PORT: the distance blur's background mask rides in the screen copy's alpha
     TexXf m;
     m.su = (512.3125f - 0.6875f) / 512.0f;   // 0x2005 - 0xb sixteenths over 512 texels
     m.tu = 0.6875f / 512.0f;
@@ -117,6 +122,202 @@ void ensureTargets(const Raster& r) {
     PostGl::ensureTarget(gGl.rtRead, r.bloomW, 128, true);
     PostGl::ensureTarget(gGl.tex6, r.bloomW, 128, true);    // +0x1c0(0x80, 0x80, 5, 3, 0, 1); filters 1/1, wrap 0/0
     PostGl::ensureTarget(gGl.tex7, r.dofW, 256, true);      // +0x1c0(0x100, 0x100, 5, 3, 0, 1)
+}
+
+// PORT: the distance blur's two buffers at k times the original 256 / 128 rows (k from the window height, 1 below
+// 540 rows), so the blur stays smooth at high resolutions. The original's softness partly comes from those low
+// resolutions (the 2:1 box of the 256 -> 128 step and the bilinear stretch of the 128-row target over the screen);
+// at k > 1 that lost low-pass is put back as a Gaussian of the same variance:
+//   sigma^2 = (1/12 + 1/6) (1/128)^2 (1 - 1/k^2) screen units = (k^2 - 1) texels^2 of the k-scaled 256-row buffer.
+int dofScale(int screenH) { return std::clamp(screenH / 270, 1, 8); }
+
+// Separable Gaussian of `src` into `dst` (through gGl.dofTmp), sigma in texels, as successive lerps with the
+// original's blend (4,5): tap k's alpha is w_k / (w_1 + .. + w_k), outer taps first.
+void gaussBlur(const Target& src, const Target& dst, float sigma) {
+    PostGl::ensureTarget(gGl.dofTmp, src.w, src.h, true);
+    constexpr int kHalf = 4;
+    struct Tap { float off, a; };
+    Tap taps[2 * kHalf + 1];
+    float cum = 0.0f;
+    int n = 0;
+    for (int i = kHalf; i >= 0; --i)
+        for (int s : {-1, 1}) {
+            if (i == 0 && s > 0) continue;
+            const float x = 0.5f * static_cast<float>(i);   // in sigmas
+            const float w = std::exp(-0.5f * x * x);
+            cum += w;
+            taps[n++] = {static_cast<float>(s * i) * 0.5f * sigma, w / cum};
+        }
+    auto pass = [&](const Target& from, const Target& to, bool horizontal) {
+        PostGl::bind(to.fbo, to.w, to.h);
+        for (int k = 0; k < n; ++k) {
+            PostGl::Params p;
+            p.mask = {true, true, true, true};
+            p.blend = k == 0 ? PostGl::Blend::Off : PostGl::Blend::Alpha45;
+            TexXf m;
+            if (horizontal) m.tu = taps[k].off / static_cast<float>(from.w);
+            else m.tv = taps[k].off / static_cast<float>(from.h);
+            GsColor c{};   // 0x80: texel as is
+            c.a = static_cast<uint8_t>(std::lround(taps[k].a * 128.0f));
+            fullQuad(from.tex, true, m, c, p);
+        }
+    };
+    pass(src, gGl.dofTmp, true);
+    pass(gGl.dofTmp, dst, false);
+}
+
+// PORT: foreground fill of the distance blur's source. The original blurs a copy of the whole frame, so the colours
+// of things in front of every blur plane (the player, a nearby NPC) are smeared onto the blurred background around
+// them: a pale fringe along their outline wherever the planes cover the ground behind. The source's alpha marks the
+// background (written by maskForeground from the scene depth); the fill replaces foreground texels with the average
+// of the background texels around them, in passes of doubling radius (push towards the inside), before the blur.
+// Pixels in front of every plane are never covered by the blur, so only the bleed changes, not their own look.
+struct FillShader {
+    unsigned program = 0;
+    int locTex = -1, locRadius = -1;
+    int locs[RL_MAX_SHADER_LOCATIONS];
+    bool init() {
+        if (program != 0) return true;
+        static const char* vs = R"GLSL(
+#version 330
+in vec3 vertexPosition;
+void main() { gl_Position = vec4(vertexPosition.xy, 0.0, 1.0); }
+)GLSL";
+        static const char* fs = R"GLSL(
+#version 330
+uniform sampler2D texture0;
+uniform int uRadius;
+out vec4 finalColor;
+void main() {
+    ivec2 p = ivec2(gl_FragCoord.xy);
+    ivec2 size = textureSize(texture0, 0);
+    vec4 c = texelFetch(texture0, p, 0);
+    if (c.a > 0.5) { finalColor = vec4(c.rgb, 1.0); return; }
+    vec3 acc = vec3(0.0);
+    float wsum = 0.0;
+    const vec2 dirs[8] = vec2[8](vec2(1, 0), vec2(-1, 0), vec2(0, 1), vec2(0, -1),
+                                 vec2(0.7071, 0.7071), vec2(-0.7071, 0.7071), vec2(0.7071, -0.7071), vec2(-0.7071, -0.7071));
+    for (int i = 0; i < 8; ++i) {
+        ivec2 q = clamp(p + ivec2(round(dirs[i] * float(uRadius))), ivec2(0), size - 1);
+        vec4 s = texelFetch(texture0, q, 0);
+        float w = step(0.5, s.a);
+        acc += s.rgb * w;
+        wsum += w;
+    }
+    finalColor = wsum > 0.0 ? vec4(acc / wsum, 1.0) : vec4(c.rgb, 0.0);
+}
+)GLSL";
+        program = rlLoadShaderCode(vs, fs);
+        if (program == 0) return false;
+        locTex = rlGetLocationUniform(program, "texture0");
+        locRadius = rlGetLocationUniform(program, "uRadius");
+        for (int& l : locs) l = -1;
+        locs[SHADER_LOC_VERTEX_POSITION] = rlGetLocationAttrib(program, "vertexPosition");
+        locs[SHADER_LOC_MAP_DIFFUSE] = locTex;
+        return true;
+    }
+    void pass(const Target& from, const Target& to, int radius) {
+        PostGl::bind(to.fbo, to.w, to.h);
+        rlColorMask(true, true, true, true);
+        rlDisableColorBlend();
+        rlDisableDepthTest();
+        rlEnableShader(program);
+        rlSetUniform(locRadius, &radius, RL_SHADER_UNIFORM_INT, 1);
+        rlSetShader(program, locs);
+        rlBegin(RL_TRIANGLES);
+        rlSetTexture(from.tex);
+        const float q[6][2] = {{-1, -1}, {1, -1}, {-1, 1}, {-1, 1}, {1, -1}, {1, 1}};
+        for (const auto& v : q) rlVertex3f(v[0], v[1], 0.0f);
+        rlEnd();
+        rlDrawRenderBatchActive();
+        rlSetTexture(0);
+        rlSetShader(rlGetShaderIdDefault(), rlGetShaderLocsDefault());
+    }
+};
+FillShader gFill;
+
+// `src` holds the frame with the background mask in alpha; afterwards every texel is background-coloured where the
+// mask allowed it (radii 1 .. 32 texels cover the reach of the blur at every k: about 4 / 128 of the screen height).
+void fillForeground(const Target& src) {
+    if (!gFill.init()) return;
+    PostGl::ensureTarget(gGl.dofTmp, src.w, src.h, true);
+    const int scale = std::max(1, src.h / 256);
+    const Target* a = &src;
+    const Target* b = &gGl.dofTmp;
+    for (int radius = 1; radius <= 32; radius *= 2) {   // 6 passes: ends back in `src`
+        gFill.pass(*a, *b, std::max(1, radius * scale / 2));
+        std::swap(a, b);
+    }
+}
+
+// PORT: high-resolution film grain. NOISE_T is 64x64 white noise (R, G, B independent, texels 0..121) stretched
+// bilinearly over 2 x 2 original pixels per texel, which at high resolutions shows its 64-texel grid. This 512x512
+// replacement (8 texels per NOISE_T texel, same UV mapping and scroll) is generated with the statistics of the
+// original AS SEEN ON SCREEN (bilinear magnification measured from the game's file): per channel mean
+// (56.36, 55.10, 56.66) and standard deviation (21.63, 21.45, 21.87), channels uncorrelated, and the grain size of the
+// bilinear tent (autocorrelation 0.58 at 5 texels, 0.22 at 8): white noise blurred with a wrapped Gaussian of
+// sigma = 8 / sqrt(6) texels (the tent's variance), so it tiles. Deterministic (fixed seed, own generator).
+constexpr int kNoiseSize = 512;
+unsigned gNoiseTex = 0;
+
+unsigned makeNoiseTexture() {
+    constexpr int n = kNoiseSize;
+    constexpr float kMean[3] = {56.36f, 55.10f, 56.66f};
+    constexpr float kSd[3] = {21.63f, 21.45f, 21.87f};
+    const float sigma = 8.0f / std::sqrt(6.0f);
+    const int radius = static_cast<int>(std::ceil(sigma * 3.5f));
+    std::vector<float> kernel(size_t(2 * radius + 1));
+    float ksum = 0.0f;
+    for (int i = -radius; i <= radius; ++i) {
+        kernel[size_t(i + radius)] = std::exp(-0.5f * float(i * i) / (sigma * sigma));
+        ksum += kernel[size_t(i + radius)];
+    }
+    for (float& v : kernel) v /= ksum;
+    uint64_t state = 0x42415251554531ull;   // splitmix64
+    auto next = [&state] {
+        uint64_t z = (state += 0x9e3779b97f4a7c15ull);
+        z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+        z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+        return z ^ (z >> 31);
+    };
+    auto uniform = [&next] { return (static_cast<double>(next() >> 11) + 0.5) * (1.0 / 9007199254740992.0); };
+    std::vector<uint8_t> rgba(size_t(n) * n * 4, 0x80);   // alpha unused (drawn with the 0x80 texel alpha)
+    std::vector<float> a(size_t(n) * n), b(size_t(n) * n);
+    for (int ch = 0; ch < 3; ++ch) {
+        for (size_t i = 0; i < a.size(); i += 2) {   // Box-Muller
+            const double r = std::sqrt(-2.0 * std::log(uniform())), t = 6.283185307179586 * uniform();
+            a[i] = static_cast<float>(r * std::cos(t));
+            a[i + 1] = static_cast<float>(r * std::sin(t));
+        }
+        for (int y = 0; y < n; ++y)   // horizontal, wrapped
+            for (int x = 0; x < n; ++x) {
+                float s = 0.0f;
+                for (int k = -radius; k <= radius; ++k) s += kernel[size_t(k + radius)] * a[size_t(y * n + ((x + k) & (n - 1)))];
+                b[size_t(y * n + x)] = s;
+            }
+        for (int y = 0; y < n; ++y)   // vertical, wrapped
+            for (int x = 0; x < n; ++x) {
+                float s = 0.0f;
+                for (int k = -radius; k <= radius; ++k) s += kernel[size_t(k + radius)] * b[size_t(((y + k) & (n - 1)) * n + x)];
+                a[size_t(y * n + x)] = s;
+            }
+        double mean = 0.0, sq = 0.0;
+        for (float v : a) { mean += v; sq += double(v) * v; }
+        mean /= double(a.size());
+        const double sd = std::sqrt(std::max(1e-12, sq / double(a.size()) - mean * mean));
+        for (size_t i = 0; i < a.size(); ++i) {
+            const double v = (a[i] - mean) / sd * kSd[ch] + kMean[ch];
+            rgba[i * 4 + size_t(ch)] = static_cast<uint8_t>(std::clamp(std::lround(v), 0L, 255L));
+        }
+    }
+    const unsigned tex = rlLoadTexture(rgba.data(), n, n, RL_PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
+    if (tex != 0) {
+        rlTextureParameters(tex, RL_TEXTURE_MAG_FILTER, RL_TEXTURE_FILTER_LINEAR);
+        rlTextureParameters(tex, RL_TEXTURE_MIN_FILTER, RL_TEXTURE_FILTER_LINEAR);
+        rlTextureParameters(tex, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_REPEAT);
+        rlTextureParameters(tex, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_REPEAT);
+    }
+    return tex;
 }
 
 }  // namespace
@@ -134,6 +335,7 @@ void PostRenderer::construct() {
         rlTextureParameters(n->id, RL_TEXTURE_WRAP_S, RL_TEXTURE_WRAP_REPEAT);
         rlTextureParameters(n->id, RL_TEXTURE_WRAP_T, RL_TEXTURE_WRAP_REPEAT);
     }
+    if (gNoiseTex == 0) gNoiseTex = makeNoiseTexture();   // PORT: high-resolution grain (makeNoiseTexture)
 }
 
 void PostRenderer::destroy() {
@@ -144,8 +346,13 @@ void PostRenderer::destroy() {
     PostGl::freeTarget(gGl.rtRead);
     PostGl::freeTarget(gGl.tex6);
     PostGl::freeTarget(gGl.tex7);
+    PostGl::freeTarget(gGl.dofSrc);
+    PostGl::freeTarget(gGl.dofTmp);
+    PostGl::freeTarget(gGl.dofRt);
     effectsRenderer().setScreenTexture(0, 0, 0);
     PostGl::freeTarget(gGl.exi);
+    if (gNoiseTex != 0) rlUnloadTexture(gNoiseTex);
+    gNoiseTex = 0;
 }
 
 // orig FUN_0010ede0 (work/decompiled/0010ede0.c; plane loop checked in the disassembly 0x10f4a0..0x10f8a4: view =
@@ -191,62 +398,99 @@ void PostRenderer::distanceBlur(int screenW, int screenH, const alchemy::Mat4& p
     const unsigned display = PostGl::activeFramebuffer();   // +0x4 display target
     const Raster r = raster(screenW, screenH);
     ensureTargets(r);
+    // PORT: k > 1 runs the pass in the k-scaled buffers (dofScale)
+    const int k = dofScale(r.h);
+    const Target* src = &gGl.tex7;
+    const Target* rt = &gGl.rt;
+    if (k > 1) {
+        PostGl::ensureTarget(gGl.dofSrc, r.dofW * k, 256 * k, true);
+        PostGl::ensureTarget(gGl.dofRt, r.bloomW * k, 128 * k, true);
+        src = &gGl.dofSrc;
+        rt = &gGl.dofRt;
+    }
+    // DAT_0042c9c0[6] depth factors, DAT_0042c9e0[6] alphas
+    const float kDepth[6] = {-0.98f, -0.9f, -0.8f, -0.7f, -0.6f, -0.5f};
+    const float kAlpha[6] = {0.5f, 0.4f, 0.3f, 0.2f, 0.1f, 0.05f};
+    const float t = std::tan((((180.0f - fovDeg) / 2.0f) * 3.1415927f) / 180.0f);   // FUN_00238788
+    const float aspect = static_cast<float>(r.w) / static_cast<float>(r.h);
+    // the eye-space plane at depth factor `depth` (vertex order of the original's strip, see below)
+    auto plane = [&](float depth, GsColor c, Vtx tri[6]) {
+        const float d = f.dofDist * depth;       // f24
+        const float y = (d / t) / 1.3333334f;    // f22 (negative); x = -d / t (f23) at 4:3
+        // PORT: the plane spans the port's aspect (x = |y| * W / H); identical to the original at 4:3
+        const float xw = -y * aspect;
+        // v0 (-x, -y, d) uv (0,0), v1 (-x, y, d) uv (0,1), v2 (x, -y, d) uv (1,0), v3 (x, y, d) uv (1,1)
+        const Vtx quad[4] = {{-xw, -y, d, 0.0f, 1.0f, c}, {-xw, y, d, 0.0f, 0.0f, c},
+                             {xw, -y, d, 1.0f, 1.0f, c}, {xw, y, d, 1.0f, 0.0f, c}};
+        const Vtx s[6] = {quad[0], quad[1], quad[2], quad[2], quad[1], quad[3]};
+        std::copy(s, s + 6, tri);
+    };
+    // PORT: background mask in the display's alpha (nothing reads it: the window and the captures ignore the target's
+    // alpha): 0 everywhere, then 1 where the scene lies behind the nearest blur plane (depth test). Restored to 1 at
+    // the end of the pass. Without alpha bits the mask reads 1 everywhere and the fill below changes nothing.
+    {
+        PostGl::Params m;
+        m.mask = {false, false, false, true};
+        GsColor zero{};
+        zero.a = 0;
+        fullQuad(0, false, TexXf{}, zero, m);
+        m.depthTest = true;
+        m.mvp = proj;
+        Vtx tri[6];
+        plane(kDepth[5], GsColor{}, tri);
+        postGl().draw(tri, 6, m);
+    }
     // +0x284(display, +0x1c, 0, 0, 0x200, 0x1c0)
     PostGl::blit(display, gGl.screen, r.w, r.h);
-    copyScreenTo(gGl.tex7);
+    copyScreenTo(*src, true);
+    fillForeground(*src);   // PORT: no foreground bleed (see FillShader)
+    if (k > 1) {
+        gaussBlur(*src, *src, std::sqrt(static_cast<float>(k * k - 1)));
+    }
     // target +0x8 (FUN_0039e690 unit ortho, identity view and texture matrix, texture matrix on)
-    PostGl::bind(gGl.rt.fbo, gGl.rt.w, gGl.rt.h);
+    PostGl::bind(rt->fbo, rt->w, rt->h);
     PostGl::Params p;
     p.mask = {true, true, true, true};   // UNVERIFIED: colour mask not set by the pass (inherited state)
     p.gsPixel[0] = 1.0f;
     p.gsPixel[1] = 1.0f;
     // colour (1,1,1,1), blend off (+0x238(0)), texture +0x1c, stream +0x5c
-    fullQuad(gGl.tex7.tex, true, TexXf{}, gsColor(1.0f, 1.0f, 1.0f, 1.0f), p);
+    fullQuad(src->tex, true, TexXf{}, gsColor(1.0f, 1.0f, 1.0f, 1.0f), p);
     // blend (4,5) on, FUN_003841f0 VU scale (0.55, 0.55, 0.55, 1); four offset copies (translation in UV of the
     // 256-wide texture: 1/128 = 2 texels, kept in texels for other widths)
     p.blend = PostGl::Blend::Alpha45;
     constexpr float kVu55 = 0.55f;   // 0x3f0ccccd
-    const float du = 2.0f / static_cast<float>(gGl.tex7.w), dv = 2.0f / static_cast<float>(gGl.tex7.h);
+    const float du = 2.0f * k / static_cast<float>(src->w), dv = 2.0f * k / static_cast<float>(src->h);
     struct Step { float a, tu, tv; };
     const Step steps[4] = {{0.5f, 0.0f, 0.0f}, {0.4f, du, 0.0f}, {0.3f, 0.0f, dv}, {0.2f, du, dv}};   // 0x3ecccccd ..
     for (const Step& s : steps) {
         TexXf m;
         m.tu = s.tu;
         m.tv = s.tv;
-        fullQuad(gGl.tex7.tex, true, m, gsColor(1.0f, 1.0f, 1.0f, s.a, kVu55), p);
+        fullQuad(src->tex, true, m, gsColor(1.0f, 1.0f, 1.0f, s.a, kVu55), p);
     }
     postDumpTarget(gGl.screen, "dof_screen");
-    postDumpTarget(gGl.tex7, "dof_tex7");
-    postDumpTarget(gGl.rt, "dof_rt");
+    postDumpTarget(*src, "dof_tex7");
+    postDumpTarget(*rt, "dof_rt");
     // back to the display target: depth test on (+0x368(1)), depth write off (+0x378(0)), fog off (+0x388(0)),
     // texture modulate on, blend (4,5), colour mask RGB, texture +0xc, view identity, scene projection
     PostGl::bind(display, r.w, r.h);
     PostGl::Params q;
-    q.tex = gGl.rt.tex;
+    q.tex = rt->tex;
     q.blend = PostGl::Blend::Alpha45;
     q.depthTest = true;
     q.mask = {true, true, true, false};
     q.gsPixel[0] = r.px[0];
     q.gsPixel[1] = r.px[1];
     q.mvp = proj;
-    // DAT_0042c9c0[6] depth factors, DAT_0042c9e0[6] alphas
-    const float kDepth[6] = {-0.98f, -0.9f, -0.8f, -0.7f, -0.6f, -0.5f};
-    const float kAlpha[6] = {0.5f, 0.4f, 0.3f, 0.2f, 0.1f, 0.05f};
-    const float t = std::tan((((180.0f - fovDeg) / 2.0f) * 3.1415927f) / 180.0f);   // FUN_00238788
-    const float aspect = static_cast<float>(r.w) / static_cast<float>(r.h);
     for (int i = 0; i < 6; ++i) {
-        const float d = f.dofDist * kDepth[i];   // f24
-        const float x = -d / t;                  // f23 (= |d| tan(fov / 2))
-        const float y = (d / t) / 1.3333334f;    // f22 (negative)
-        // PORT: the plane spans the port's aspect (x = |y| * W / H); identical to the original at 4:3
-        const float xw = -y * aspect;
-        (void)x;
-        const GsColor c = gsColor(1.0f, 1.0f, 1.0f, kAlpha[i], kVu55);
-        // v0 (-x, -y, d) uv (0,0), v1 (-x, y, d) uv (0,1), v2 (x, -y, d) uv (1,0), v3 (x, y, d) uv (1,1)
-        const Vtx quad[4] = {{-xw, -y, d, 0.0f, 1.0f, c}, {-xw, y, d, 0.0f, 0.0f, c},
-                             {xw, -y, d, 1.0f, 1.0f, c}, {xw, y, d, 1.0f, 0.0f, c}};
-        const Vtx tri[6] = {quad[0], quad[1], quad[2], quad[2], quad[1], quad[3]};
+        Vtx tri[6];
+        plane(kDepth[i], gsColor(1.0f, 1.0f, 1.0f, kAlpha[i], kVu55), tri);
         postGl().draw(tri, 6, q);
+    }
+    {   // PORT: display alpha back to 1 (background mask above)
+        PostGl::Params m;
+        m.mask = {false, false, false, true};
+        fullQuad(0, false, TexXf{}, GsColor{}, m);
     }
     postGl().restore();
 }
@@ -353,7 +597,8 @@ void PostRenderer::drawNoise(int screenW, int screenH) {
     m.sv = 4.0f;
     m.tu = f.noiseX / 64.0f;
     m.tv = f.noiseY / 64.0f;
-    fullQuad(noise->id, false, m, gsColor(1.0f, 1.0f, 1.0f, f.noiseAlpha), p);
+    // PORT: the generated high-resolution grain (same UV mapping); NOISE_T when it could not be made
+    fullQuad(gNoiseTex != 0 ? gNoiseTex : noise->id, false, m, gsColor(1.0f, 1.0f, 1.0f, f.noiseAlpha), p);
     postGl().restore();
 }
 
