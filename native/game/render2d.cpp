@@ -40,11 +40,12 @@ in vec2 uv;
 in vec4 col;
 uniform sampler2D texture0;
 uniform int mode;
+uniform vec4 uvClamp;                            // PORT: sampling stays inside the sprite's own texel rect
 out vec4 finalColor;
 void main() {
     vec4 cf = col * 255.0;                       // GS vertex colour units
     if (mode == 1) {
-        vec4 ct = texture(texture0, uv) * 255.0; // PNG texel, alpha kept 8-bit
+        vec4 ct = texture(texture0, clamp(uv, uvClamp.xy, uvClamp.zw)) * 255.0; // PNG texel, alpha kept 8-bit
         vec3 rgb = min(floor(ct.rgb * cf.rgb / 128.0), vec3(255.0));
         float a = min(floor(ct.a * cf.a / 128.0), 255.0);
         if (a <= 2.0) discard;                   // alpha test of FUN_001020a0: GREATER, AREF (int)(0x3c808081 * 128) = 2
@@ -135,7 +136,9 @@ int glyphCellBit(const ui::SpriteDraw& s, const Texture2D& t) {
 // use min(A * 255 / 128, 0x80)). All in raster units, so it is drawn at the window's resolution.
 // PORT (gamepad prompts): cap.round draws a circle of the glyph's height (an Xbox face button) and cap.ringRgb colours
 // the ring (0xBBGGRR, modulated by the sprite colour like a texel: 0x80 = as given) instead of the sprite's colour.
-void drawKeycap(const ui::SpriteDraw& s, const PromptCap& cap, float dx, const Shader& shader, int locMode, const Texture2D& white) {
+void setUvClamp(Shader sh, int loc, const Texture2D* t, float u0, float v0, float u1, float v1);   // below
+void drawKeycap(const ui::SpriteDraw& s, const PromptCap& cap, float dx, const Shader& shader, int locMode, int locClamp,
+                const Texture2D& white) {
     const char* label = cap.label;
     const float h = s.hh * 2.0f, w = s.hw * 2.0f;
     const bool jp = ui::language() == 1;
@@ -224,6 +227,7 @@ void drawKeycap(const ui::SpriteDraw& s, const PromptCap& cap, float dx, const S
             const float oy = (!jp && g < 0x159) ? ui::kGlyphMetricsEN[g][1] * k : 0.0f;
             const float gx0 = std::floor(cx + ox), gy0 = my - cellH * 0.5f + oy;
             const float tw = float(ft->width), th = float(ft->height);
+            setUvClamp(shader, locClamp, ft, gu / tw, gv / th, (gu + 16.0f) / tw, (gv + 18.0f) / th);   // PORT (HUD seams)
             rlBegin(RL_QUADS);
             rlSetTexture(ft->id);
             rlColor4ub(chan(0, 1.0f), chan(8, 1.0f), chan(16, 1.0f), (unsigned char)A);
@@ -232,6 +236,7 @@ void drawKeycap(const ui::SpriteDraw& s, const PromptCap& cap, float dx, const S
             rlTexCoord2f((gu + 16.0f) / tw, (gv + 18.0f) / th); rlVertex3f(gx0 + cellW, gy0 + cellH, s.z);
             rlTexCoord2f((gu + 16.0f) / tw, gv / th); rlVertex3f(gx0 + cellW, gy0, s.z);
             rlEnd();
+            rlDrawRenderBatchActive();   // per-glyph clamp uniform
         }
         cx += chars[i].adv * k;
     }
@@ -342,6 +347,7 @@ ScreenLayout screenLayout(int screenW, int screenH) { return gLayoutFn(screenW, 
 bool Renderer2D::init() {
     shader_ = LoadShaderFromMemory(kVs, kFs);
     locMode_ = GetShaderLocation(shader_, "mode");
+    locClamp_ = GetShaderLocation(shader_, "uvClamp");
     Image img = GenImageColor(1, 1, WHITE);
     white_ = LoadTextureFromImage(img);
     UnloadImage(img);
@@ -405,6 +411,28 @@ Color edgeColumnColour(const Texture2D& t, float u, float vA, float vB) {
     const Color out{med(cr), med(cg), med(cb), 255};
     cache.emplace(key, out);
     return out;
+}
+}  // namespace
+
+// PORT (HUD seams): the UI art shares 128x128 sheets, cell next to cell. The PS2 drew it 1:1, where each pixel samples
+// one texel centre; scaled up, the bilinear filter at a sprite's border reads half a texel past its UV rect and
+// blends in the neighbouring cell, which showed as thin lines framing every HUD piece and glyph. The shader clamps
+// the sampling point to the rect inset by half a texel (a rect under one texel samples its centre), so a border
+// pixel repeats the sprite's own edge texel, as at 1:1. No clamp: (-1e6, 1e6).
+namespace {
+void setUvClamp(Shader sh, int loc, const Texture2D* t, float u0, float v0, float u1, float v1) {
+    float c[4] = {-1e6f, -1e6f, 1e6f, 1e6f};
+    if (t != nullptr && t->width > 0 && t->height > 0) {
+        auto axis = [](float a, float b, int size, float* lo, float* hi) {
+            const float h = 0.5f / float(size);
+            *lo = std::min(a, b) + h;
+            *hi = std::max(a, b) - h;
+            if (*hi < *lo) *lo = *hi = (a + b) * 0.5f;
+        };
+        axis(u0, u1, t->width, &c[0], &c[2]);
+        axis(v0, v1, t->height, &c[1], &c[3]);
+    }
+    SetShaderValue(sh, loc, c, SHADER_UNIFORM_VEC4);
 }
 }  // namespace
 
@@ -513,6 +541,14 @@ void Renderer2D::drawSprites(int screenW, int screenH) {
             if (textured && t == nullptr) continue;
             const int mode = textured ? 1 : 0;
             SetShaderValue(shader_, locMode_, &mode, SHADER_UNIFORM_INT);
+            if (textured) {   // PORT (HUD seams): the node's UV bounding box
+                float a0 = p.uv[0], b0 = p.uv[1], a1 = a0, b1 = b0;
+                for (int i = 1; i < p.count; ++i) {
+                    a0 = std::min(a0, p.uv[i * 2]); a1 = std::max(a1, p.uv[i * 2]);
+                    b0 = std::min(b0, p.uv[i * 2 + 1]); b1 = std::max(b1, p.uv[i * 2 + 1]);
+                }
+                setUvClamp(shader_, locClamp_, t, a0, b0, a1, b1);
+            }
             spriteBlend(p.layerFlag);   // FUN_00104000 -> FUN_001026e0(node +8)
             clip(p.anchor == kAnchorCentre);
             const float pdx = anchorDx(p.anchor);
@@ -543,6 +579,7 @@ void Renderer2D::drawSprites(int screenW, int screenH) {
         if (textured && t == nullptr) continue;
         const int mode = textured ? 1 : 0;
         SetShaderValue(shader_, locMode_, &mode, SHADER_UNIFORM_INT);
+        setUvClamp(shader_, locClamp_, t, s.u0, s.v0, s.u1, s.v1);   // PORT (HUD seams); t null: no clamp
         spriteBlend(s.flag);
         const unsigned char r = (unsigned char)(s.color & 0xff), g = (unsigned char)((s.color >> 8) & 0xff),
                             b = (unsigned char)((s.color >> 16) & 0xff), a = (unsigned char)(s.color >> 24);
@@ -587,6 +624,7 @@ void Renderer2D::drawSprites(int screenW, int screenH) {
                     const float u0 = (ax0 - ox + artDelta) / span, u1 = (ax1 - ox + artDelta) / span;
                     const float v0 = (ay0 - oy) / 448.0f, v1 = (ay1 - oy) / 448.0f;
                     clip(false);
+                    setUvClamp(shader_, locClamp_, nullptr, 0, 0, 0, 0);   // whole-picture art: no clamp
                     rlSetTexture(art->id);
                     rlBegin(RL_QUADS);
                     rlColor4ub(r, g, b, a);
@@ -605,7 +643,7 @@ void Renderer2D::drawSprites(int screenW, int screenH) {
         if (textured && s.keepGlyph == 0 && gKeycapFn != nullptr) {
             if (const int bit = glyphCellBit(s, *t); bit != 0) {
                 if (const PromptCap* cap = keycapLabel(bit); cap != nullptr && cap->label != nullptr) {
-                    drawKeycap(s, *cap, sdx, shader_, locMode_, white_);
+                    drawKeycap(s, *cap, sdx, shader_, locMode_, locClamp_, white_);   // clamps its own font cells
                     continue;
                 }
             }

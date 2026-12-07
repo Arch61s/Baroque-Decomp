@@ -86,6 +86,20 @@ std::string formatPortSettings(const PortSettings& s) {
     t += std::string("film_grain = ") + (s.filmGrain ? "on" : "off") + "\n";
     t += "; bloom: on | off  (on: the original's glow around bright things, drawn in the PS2's 128-row buffer; off: not drawn)\n";
     t += std::string("bloom = ") + (s.bloom ? "on" : "off") + "\n";
+    t += "; hud_smooth: off | on  (off: HUD and menu art drawn crisp, texel for texel; on: smoothed when scaled up)\n";
+    t += std::string("hud_smooth = ") + (s.hudSmooth ? "on" : "off") + "\n";
+    t += "; resolution: native | 75 | 50 | 480p  (the 3-D world drawn at 75 % / 50 % of the window or 480 lines, stretched;\n";
+    t += ";      HUD and menus stay sharp; for weak GPUs)\n";
+    {
+        const char* const kRes[4] = {"native", "75", "50", "480p"};
+        t += std::string("resolution = ") + kRes[s.resolution < 0 || s.resolution > 3 ? 0 : s.resolution] + "\n";
+    }
+    t += "; crt: off | tv | monitor  (a CRT picture-tube filter over the whole picture: a consumer TV or a sharper studio monitor)\n";
+    t += std::string("crt = ") + (s.crt == 1 ? "tv" : (s.crt == 2 ? "monitor" : "off")) + "\n";
+    t += "; crt_signal: rgb | svideo | composite  (the cable into the CRT; composite blurs colours the most)\n";
+    t += std::string("crt_signal = ") + (s.crtSignal == 0 ? "rgb" : (s.crtSignal == 2 ? "composite" : "svideo")) + "\n";
+    t += "; crt_curve: on | off  (the rounded glass of the picture tube)\n";
+    t += std::string("crt_curve = ") + (s.crtCurve ? "on" : "off") + "\n";
     return t;
 }
 
@@ -128,6 +142,41 @@ bool applyPortSetting(std::string_view keyIn, std::string_view valueIn) {
     if (key == "bloom") {   // PORT
         if (value == "on" || value == "1" || value == "true") s.bloom = true;
         else if (value == "off" || value == "0" || value == "false") s.bloom = false;
+        else return false;
+        return true;
+    }
+    if (key == "resolution") {   // PORT
+        if (value == "native" || value == "100" || value == "100%") s.resolution = 0;
+        else if (value == "75" || value == "75%") s.resolution = 1;
+        else if (value == "50" || value == "50%") s.resolution = 2;
+        else if (value == "480p" || value == "480") s.resolution = 3;
+        else return false;
+        return true;
+    }
+    if (key == "crt") {   // PORT
+        if (value == "off" || value == "0" || value == "false") s.crt = 0;
+        else if (value == "tv" || value == "on" || value == "1") s.crt = 1;
+        else if (value == "monitor" || value == "pvm" || value == "2") s.crt = 2;
+        else return false;
+        return true;
+    }
+    if (key == "crt_signal") {   // PORT
+        if (value == "rgb") s.crtSignal = 0;
+        else if (value == "svideo" || value == "s-video") s.crtSignal = 1;
+        else if (value == "composite") s.crtSignal = 2;
+        else return false;
+        return true;
+    }
+    if (key == "crt_motion") return true;   // PORT: removed setting (0.4.0 test builds wrote it); ignored
+    if (key == "crt_curve") {   // PORT
+        if (value == "on" || value == "1" || value == "true") s.crtCurve = true;
+        else if (value == "off" || value == "0" || value == "false") s.crtCurve = false;
+        else return false;
+        return true;
+    }
+    if (key == "hud_smooth") {   // PORT
+        if (value == "on" || value == "1" || value == "true") s.hudSmooth = true;
+        else if (value == "off" || value == "0" || value == "false") s.hudSmooth = false;
         else return false;
         return true;
     }

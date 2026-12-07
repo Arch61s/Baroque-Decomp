@@ -23,14 +23,14 @@ constexpr uint32_t kText = 0xbbbbbb;       // DAT_0044c190
 constexpr uint32_t kTextDefault = 0x40bbbbbb; // DAT_0044c198
 constexpr float kHelpScaleW = 1.16f;       // DAT_0044c180
 constexpr float kHelpScaleH = 1.22f;       // DAT_0044c188
-// PORT (PC SETTINGS row, user decision 2026-10-10): GAME CONFIG lists 11 items. Item id 10 = PC SETTINGS (opens the
+// PORT (PC SETTINGS row, design decision 2026-10-10): GAME CONFIG lists 11 items. Item id 10 = PC SETTINGS (opens the
 // port's page_pc_settings.cpp) is shown between CAMERA SETTING (8) and Default Settings (9), styled like KEY ASSIGN /
 // BRIGHTNESS / CAMERA SETTING (label + grey arrow). The original 10 rows (kConfigRowPos: x 32, y 79 + 31 i) are laid out
 // at a 28-unit pitch from y 77 so the 11 rows still end above the help bar; bars / knobs / arrows keep their original
 // offsets from their row (bar +6, knob +3, arrow +0). Item ids, help strings and handlers are unchanged.
 constexpr int kPcItem = 10;
 constexpr const char* kPcLabel = "PC SETTINGS";
-constexpr const char* kPcHelp = "Display, mouse and keyboard settings";
+constexpr const char* kPcHelp = "Display, camera and control settings";
 int rowSlot(int id) { return id == kPcItem ? 9 : (id == 9 ? 10 : id); }
 float rowX(int id) { return kConfigRowPos[id == kPcItem ? 6 : id][0]; }   // x 32 (the table has 10 rows)
 float rowY(int id) { return 77.0f + 28.0f * static_cast<float>(rowSlot(id)); }

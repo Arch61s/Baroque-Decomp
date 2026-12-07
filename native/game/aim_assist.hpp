@@ -6,7 +6,7 @@
 // the "AT" branch calls FUN_0013cf90 turn-only, FUN_00128fc0 45 deg scaled). With the free mouse camera
 // (game/free_camera.hpp) the facing has no relation to where the player looks, so a click hits "somewhere".
 //
-// While the free mouse camera is active (keyboard / mouse play; never with a gamepad, never in first person, never
+// While the free camera is active with keyboard / mouse as the last input device (never with a gamepad, never in first person, never
 // with an event camera or a lock-on target), at the single point where the original has just started the attack
 // action:
 //   1. camera-relative attacks: the attack direction becomes the free camera's forward on the ground plane;
@@ -17,7 +17,8 @@
 //      unscaled), and during that attack's original turn window the left-stick steering of FUN_0013cf90 is pointed
 //      at the same direction (so WASD held during the click does not pull the hit away again).
 // The ACT / attack logic then runs unchanged (the Angelic Rifle shot J030 launches along the player's forward).
-// With a gamepad the hooks below are never consulted (freeCameraActive() is false), so pad play is bit-identical.
+// With a gamepad (platform::lastInputGamepad()) the hooks below answer "original", so pad attacks behave as on the PS2
+// (the pad only moves relative to the free camera when that camera is used).
 //
 // The hook table is header-only so every target compiling player_control.cpp links (the PlayerControlCheck leaves it
 // empty); game/aim_assist.cpp (Baroque-Native, cmake/aim_assist.cmake) installs it.

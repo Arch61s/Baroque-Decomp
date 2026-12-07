@@ -64,6 +64,8 @@ struct CameraWorld {
     bool paused = false;                // FUN_00102020(0x4e6640): (engine.flags&1) || 0 < pauseFrames < 4
     bool lightFollowsCamera = false;    // FUN_0011c0a0(0x50a2a0)==1 || iRam0050a2a8==0x5b
     uint32_t optionFlags = 0;           // uRam0051af68: bit0 camera up/down reversed, bit1 left/right reversed
+    bool portFpLook = false;            // PORT: smooth first person (free_camera.hpp) owns the right stick: the
+                                        // first-person stick turn / pitch below are skipped
     bool holdingObject = false;         // FUN_0013a140(): iRam0050b600 != 0
     // first person only (0x50b620 & 0x20)
     bool fpLookValid = false;           // chain *(*(*(player+0x2c)+4)+0x58) -> +0x14 != 0 -> +0x18 -> +0xc != 0

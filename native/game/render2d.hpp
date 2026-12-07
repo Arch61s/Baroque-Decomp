@@ -103,6 +103,7 @@ public:
 private:
     Shader shader_{};
     int locMode_ = -1;
+    int locClamp_ = -1;   // PORT: uvClamp (see setUvClamp in render2d.cpp)
     Texture2D white_{};
 };
 Renderer2D& renderer2d();

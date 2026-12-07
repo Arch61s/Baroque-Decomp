@@ -56,12 +56,12 @@ const char* const kInputNames[IN_COUNT] = {
     "rstick_up", "rstick_down", "rstick_left", "rstick_right", "walk"};
 // what the PS2 input does with the KEY ASSIGN defaults (FUN_00100f10, RUNTIME.md 2.4/2.5)
 const char* const kInputDoc[IN_COUNT] = {
-    "Target lock-on (held)", "Throw item (hold = aim, release = throw)", "Previous item slot", "Next item slot",
+    "Target lock-on (held)", "Throw the item in the selected slot (pick it with L1 / R1): hold = aim, release = throw, Circle cancels", "Previous item slot", "Next item slot",
     "Item screen", "Conversation camera (talks start by walking up to an NPC's front; no talk button) / examine / menu back",
     "Special Attack (kick bare-handed) / menu confirm", "Attack (combo; hold = charge)", "Floor map", "(not used by the game)", "Camera reset behind the player",
     "Pause / skip event / PRESS START / name entry END", "Menu cursor / D-pad move", "Menu cursor / D-pad move",
-    "Menu cursor / D-pad move", "Menu cursor / D-pad move", "Move", "Move", "Move", "Move", "Camera pitch",
-    "Camera pitch", "Camera yaw", "Camera yaw", "Walk instead of run (reduced left-stick magnitude)"};
+    "Menu cursor / D-pad move", "Menu cursor / D-pad move", "Move", "Move", "Move", "Move", "Camera up",
+    "Camera down", "Camera left", "Camera right", "Walk instead of run (reduced left-stick magnitude)"};
 
 std::string upper(std::string s) {
     for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
@@ -179,18 +179,20 @@ std::string formatControls(const Controls& c) {
     }
     o << "sensitivity_x = " << fmtFloat(c.mouseSensX) << "   ; camera yaw degrees per mouse pixel\n"
       << "sensitivity_y = " << fmtFloat(c.mouseSensY) << "   ; camera pitch degrees per mouse pixel\n"
-      << "invert_y = " << (c.mouseInvertY ? 1 : 0) << "\n"
-      << "invert_x = " << (c.mouseInvertX ? 1 : 0) << "\n"
-      << "free_camera = " << (c.freeCamera == 1 ? "on" : (c.freeCamera == 2 ? "off" : "auto"))
-      << "   ; mouse orbit camera: auto (while keyboard / mouse is used; a gamepad switches to the original camera), on, off\n";
+      << "invert_y = " << (c.mouseInvertY ? 1 : 0) << "   ; 1 = reverse up / down (mouse, right stick and camera keys)\n"
+      << "invert_x = " << (c.mouseInvertX ? 1 : 0) << "   ; 1 = reverse left / right (mouse, right stick and camera keys)\n"
+      << "free_camera = " << (c.freeCamera == 1 ? "mouse" : (c.freeCamera == 2 ? "off" : "on"))
+      << "   ; free orbit camera: on (mouse and right stick turn it), mouse (a gamepad uses the original PS2 camera),\n"
+         ";   off (the original PS2 camera; its reverse options are GAME CONFIG > CAMERA SETTING)\n";
     o << "\n[gamepad]\n"
          "; raylib / XInput gamepad, PS2 layout 1:1 by default. Sticks are passed through raw (left stick = move,\n"
-         "; right stick = camera, with the original PS2 dead zone). Names: LEFT_FACE_UP/RIGHT/DOWN/LEFT (D-pad),\n"
+         "; right stick = camera; the original PS2 dead zone for the game, a smaller one for the free camera). Names: LEFT_FACE_UP/RIGHT/DOWN/LEFT (D-pad),\n"
          "; RIGHT_FACE_UP/RIGHT/DOWN/LEFT (Triangle/Circle/Cross/Square = Xbox Y/B/A/X), LEFT_TRIGGER_1/2, RIGHT_TRIGGER_1/2,\n"
          "; MIDDLE_LEFT (Select/Back), MIDDLE (guide), MIDDLE_RIGHT (Start), LEFT_THUMB, RIGHT_THUMB\n"
       << "enabled = " << (c.gamepadEnabled ? 1 : 0) << "\n"
       << "index = " << c.gamepadIndex << "                 ; -1 = first connected gamepad, else 0..3\n"
       << "trigger_threshold = " << fmtFloat(c.triggerThreshold) << " ; analog trigger travel (0..1) that holds L2 / R2\n"
+      << "stick_speed = " << fmtFloat(c.stickSpeed) << "   ; free camera turn speed of the right stick (1.000 = 160 deg/s yaw)\n"
       << "prompts = " << (c.padPrompts == 1 ? "xbox" : (c.padPrompts == 2 ? "auto" : "playstation"))
       << "   ; button pictures with a gamepad: playstation (the original), xbox, auto (xbox for an Xbox / XInput pad)\n";
     for (int i = 0; i < kButtonInputs; ++i) o << kInputNames[i] << " = " << joinCodes(c.bind[i].pad, kMaxPadButtons, &padName) << "\n";
@@ -236,7 +238,8 @@ Controls parseControls(const std::string& text, std::string* warnings) {
             else if (key == "invert_x") c.mouseInvertX = parseBool(val);
             else if (key == "free_camera") {   // PORT free mouse camera mode
                 const std::string v = upper(val);
-                c.freeCamera = (v == "ON" || v == "1" || v == "TRUE") ? 1 : ((v == "OFF" || v == "0" || v == "FALSE") ? 2 : 0);
+                // "auto" (the 0.3.x default, written into every controls.ini) now means the free camera with any device
+                c.freeCamera = (v == "MOUSE" || v == "KEYBOARD") ? 1 : ((v == "OFF" || v == "0" || v == "FALSE") ? 2 : 0);
             }
             else if (warnings) *warnings += where + ": unknown name '" + key + "'\n";
         } else if (section == "GAMEPAD") {
@@ -244,6 +247,7 @@ Controls parseControls(const std::string& text, std::string* warnings) {
             else if (key == "enabled") c.gamepadEnabled = parseBool(val);
             else if (key == "index") c.gamepadIndex = std::atoi(val.c_str());
             else if (key == "trigger_threshold") c.triggerThreshold = static_cast<float>(std::atof(val.c_str()));
+            else if (key == "stick_speed") c.stickSpeed = static_cast<float>(std::atof(val.c_str()));
             else if (key == "prompts") {   // PORT gamepad button prompts
                 const std::string v = upper(val);
                 c.padPrompts = (v == "XBOX" || v == "1") ? 1 : ((v == "AUTO" || v == "2") ? 2 : 0);
@@ -264,6 +268,7 @@ Controls parseControls(const std::string& text, std::string* warnings) {
     if (!(c.triggerThreshold >= 0.05f)) c.triggerThreshold = 0.05f;
     if (c.triggerThreshold > 0.95f) c.triggerThreshold = 0.95f;
     if (c.gamepadIndex < -1 || c.gamepadIndex > 3) c.gamepadIndex = -1;
+    if (!(c.stickSpeed >= 0.1f && c.stickSpeed <= 4.0f)) c.stickSpeed = 1.0f;
     if (!(c.mouseSensX > -10.0f && c.mouseSensX < 10.0f)) c.mouseSensX = 0.15f;
     if (!(c.mouseSensY > -10.0f && c.mouseSensY < 10.0f)) c.mouseSensY = 0.12f;
     return c;

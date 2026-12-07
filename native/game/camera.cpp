@@ -352,7 +352,7 @@ void Camera::inputFromPad(const PadPort& pad) {
     if (sx < 0.0f) ax = -sx;
     float ay = pad.rstick[1];
     if (ay < 0.0f) ay = -ay;
-    if (0.5f < ax && w.controlRotLock == 0) {
+    if (0.5f < ax && w.controlRotLock == 0 && !w.portFpLook) {
         float d = ((ax - 0.5f) / 0.5f) * (4.0f * mag);
         if (sx < 0.0f) d = -d;
         if (hooks.rotatePlayer) {
@@ -370,7 +370,7 @@ void Camera::inputFromPad(const PadPort& pad) {
     rotateY(kAngleMinus90, t);
     const float* pf = w.playerForward;   // re-read after FUN_00128ae0
     yawInput(pf[1] * t[1] + pf[0] * t[0] + pf[2] * t[2]);
-    if (0.5f < ay) {
+    if (0.5f < ay && !w.portFpLook) {
         float d = ((ay - 0.5f) / 0.5f) * pad.rstick[2];
         if (!reverseUD) {
             if (0.0f <= pad.rstick[1]) d = -d;

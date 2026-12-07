@@ -6,4 +6,5 @@ target_sources(Baroque-Native PRIVATE
   "${CMAKE_CURRENT_SOURCE_DIR}/game/post/post_gl.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/game/post/screen_effects.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/game/post/post_render.cpp"
+  "${CMAKE_CURRENT_SOURCE_DIR}/game/post/crt_filter.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/game/post/shadow_pass.cpp")

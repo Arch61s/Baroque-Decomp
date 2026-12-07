@@ -27,10 +27,14 @@ public:
     int height(int id) const;
     const Texture2D* texture(int id) const;    // nullptr when not loaded / sentinel
     const char* path(int id) const;            // registry path for the current language
+    // PORT (PC SETTINGS > HUD SMOOTHING, baroque_port.ini hud_smooth): bilinear (true) or nearest-texel (false)
+    // sampling for every loaded and future UI texture
+    void setSmooth(bool on);
     bool headless = false;                     // when true, textures are decoded for size only (no GPU upload)
 private:
     struct Entry { Texture2D tex{}; int w = 0, h = 0; bool loaded = false; bool dynamic = false; std::vector<uint32_t> pixels; };
     Entry entries_[kTexRegistryCount + kTexDynamicCount];
+    bool smooth_ = false;
 };
 TextureRegistry& textures();
 }

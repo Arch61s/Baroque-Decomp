@@ -26,6 +26,8 @@
 #include "game/flag_manager.hpp"
 #include "game/floor_world.hpp"
 #include "game/free_camera.hpp"     // PORT: free mouse camera
+#include "game/items/item_links.hpp"   // first-person eye: the player's Head joint
+#include "game/items/char_access.hpp"
 #include "game/free_camera_view.hpp"
 #include "game/game_world.hpp"
 #include "game/hud/hud_api.hpp"
@@ -106,6 +108,7 @@ struct GameRuntime {
     EngineProjection proj;
     std::unique_ptr<Camera> cam;             // camera task (*0x4e7b18)
     float camPrev[4][4] = {};
+    float fpHeadOffset[3] = {0.0f, 0.0f, 0.0f};   // PORT: first person: Head joint - player position (tick)
     alchemy::SceneRenderer renderer;
     bool rendererReady = false;
     float fogNear = 755.0f, fogFar = 1500.0f;   // FUN_0011b810: fog attr +0x10 / +0x14
@@ -575,8 +578,14 @@ struct GameTask : Task {
 // conversations / prompts in event mode FUN_0017a0c0 all set the pause bit), no event mode (0x53c6a8), no event
 // (0x51b620), ctl & 0x10000 clear and the player alive; FUN_0013e340 also turns only unpaused. Menu pages, message
 // windows, the system menu and the item screen are tested explicitly as well, so nothing behind a menu moves.
+bool gameplayTakesLook(const GameRuntime& r);
 bool freeCameraTakesInput(const GameRuntime& r) {
     if (!r.cam || !freeCamera().active) return false;
+    return gameplayTakesLook(r);
+}
+// the same gate without the free camera (first-person mouse look)
+bool gameplayTakesLook(const GameRuntime& r) {
+    if (!r.cam) return false;
     if (engine().paused()) return false;                         // FUN_00102020(0x4e6640)
     if (eventModeFlag() != 0 || eventActive()) return false;     // uRam0053c6a8, iRam0051b620
     if ((r.ctl.flags & 0x10001u) != 0) return false;             // uRam0050b620: 0x10000 no input, 1 item screen
@@ -602,6 +611,23 @@ struct CameraTask : Task {
         }
         r.camWorld.controlFlags = r.ctl.flags;
         r.camWorld.controlRotLock = int32_t(r.ctl.lock);
+        // first person: FUN_0013e340 puts the eye 10 above the world y of the player's "Head" joint (string 0x44b2b0).
+        // PORT: never fed before, so the eye sat at the preset height (120, inside the face) and showed its back faces.
+        // UNVERIFIED: the original's extra gate (player +0x18 in {0, 2}, model reset count 0) is taken as "joint found".
+        r.camWorld.fpHeadValid = false;
+        if ((r.ctl.flags & 0x20u) != 0) {
+            if (Chr* p = characters().player()) {
+                Vec3 head{};
+                if (linkJointPos(*p, "Head", head)) {
+                    r.camWorld.fpHeadValid = true;
+                    r.camWorld.fpHeadY = head.y;
+                    // PORT: the head joint relative to the player's position, for the presented first-person eye
+                    r.fpHeadOffset[0] = head.x - p->xf.m.pos[0];
+                    r.fpHeadOffset[1] = head.y - p->xf.m.pos[1];
+                    r.fpHeadOffset[2] = head.z - p->xf.m.pos[2];
+                }
+            }
+        }
         r.camWorld.paused = engine().paused();
         r.camWorld.eventState = eventActive() ? 1 : 0;      // *(int*)0x51b620
         r.cam->isActiveCamera = !eventCameraIsActive() && !talkCameraActive();     // *0x4e7b18 == this
@@ -617,6 +643,11 @@ struct CameraTask : Task {
     // original camera's direction and re-syncs whenever the original places itself (init / reset: floor start, R3).
     static void freeCameraTick(GameRuntime& r) {
         FreeCamera& fc = freeCamera();
+        // PORT: smooth first person while the free camera mode is on (CAMERA Free, or Mouse with keyboard / mouse)
+        const bool fp = platform::freeCameraEnabled() && (r.ctl.flags & 0x20) != 0 && r.cam->isActiveCamera;
+        if (fp && !fc.fpActive) { fc.fpPitchDeg = 0.0f; fc.fpEyeInit = false; }
+        fc.fpActive = fp;
+        r.camWorld.portFpLook = fp;
         const bool want = platform::freeCameraEnabled() && (r.ctl.flags & 0x20) == 0;
         if (!want) {
             fc.active = false;
@@ -625,9 +656,8 @@ struct CameraTask : Task {
         }
         if (!fc.synced || fc.syncSerial != r.cam->cutSerial) freeCameraSync(r.cam->dir, r.cam->cutSerial);
         fc.active = r.cam->isActiveCamera;
-        // keyboard camera keys (right stick bindings, default I J K L) turn the free camera too
-        const PadPort& pp = pad().port[0];
-        if (fc.active && pp.rstick[2] > 0.0f && freeCameraTakesInput(r)) freeCameraLook(4.0f * pp.rstick[0] * pp.rstick[2], 3.0f * pp.rstick[1] * pp.rstick[2]);
+        // the gamepad's right stick and the camera keys (rstick bindings, default I J K L) turn the free camera every
+        // presented frame (main.cpp -> platform::cameraStickDegrees -> gameMouseLook), not here once per tick
     }
 };
 GameTask gGameTask;
@@ -1507,10 +1537,32 @@ bool gameActive() { return gRt != nullptr && gRt->active; }
 void gameWorldToggle(int on) {
     if (gRt != nullptr && gRt->world) gRt->world->setToggle(on != 0 ? 1 : 0);
 }
-// PORT: mouse look drives the free mouse camera (free_camera.hpp; dxDeg > 0 turns right, dyDeg > 0 looks down). The
-// original camera (FUN_0013e340) is left to the pad.
-void gameMouseLook(float dxDeg, float dyDeg) {
-    if (gRt != nullptr && freeCameraTakesInput(*gRt)) freeCameraLook(dxDeg, dyDeg);   // nothing moves behind menus / pause
+// PORT: mouse look, the right stick and the camera keys drive the free camera (free_camera.hpp; dxDeg > 0 turns right,
+// dyDeg > 0 looks down). The original camera (FUN_0013e340) keeps reading the pad sample as on the PS2.
+void gameMouseLook(float dxDeg, float dyDeg, bool mouse) {
+    if (gRt == nullptr) return;
+    if (freeCameraTakesInput(*gRt)) {
+        freeCameraLook(dxDeg, dyDeg);   // nothing moves behind menus / pause
+        return;
+    }
+    // PORT: smooth first person (free_camera.hpp fpActive): the mouse and the right stick turn the player itself
+    // (as FUN_0013d970's first-person stick turn FUN_00128ae0, unless the rotation lock is set) and tilt the view.
+    (void)mouse;
+    GameRuntime& r = *gRt;
+    FreeCamera& fc = freeCamera();
+    if (!fc.fpActive || !gameplayTakesLook(r) || eventCameraIsActive() || talkCameraActive()) return;
+    Chr* p = characters().player();
+    if (p == nullptr) return;
+    constexpr float kFpLookScale = 0.5f;   // turning the view itself feels twice as fast as orbiting it
+    dxDeg *= kFpLookScale;
+    dyDeg *= kFpLookScale;
+    if (r.ctl.lock == 0 && dxDeg != 0.0f) {
+        // FUN_00128ae0 with +rad turns toward the view's left: negated so look right turns right (not reversed,
+        // like the free camera)
+        rotateAboutUp(p->xf.m, -dxDeg * 3.1415927f / 180.0f);
+        for (int k = 0; k < 3; ++k) r.camWorld.playerForward[k] = p->xf.m.fwd[size_t(k)];
+    }
+    fc.fpPitchDeg = std::clamp(fc.fpPitchDeg + dyDeg, -kFreeFpPitchMaxDeg, kFreeFpPitchMaxDeg);
 }
 
 void registerGameScene() {
@@ -1733,7 +1785,90 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
     // presented frame, boom swept against the collision scene every frame. Event / talk cameras keep priority.
     Vec3f plPos{};
     const bool havePlayer = P.playerPos(alpha, &plPos);
-    if (havePlayer && !evCam && freeCamera().active) {
+    if (havePlayer && !evCam && freeCamera().fpActive) {
+        // PORT: smooth first person. Everything here is presentation, computed every frame and independent of the
+        // character's animated head: the eye at a fixed eye height (the Head joint height + 10 of FUN_0013e340,
+        // measured while standing), leaned forward with running speed so the leaning head stays out of view, our own
+        // step bob and idle breathing, looking along the player's facing (or easing toward the lock-on target).
+        if (const Chr* pl = characters().player()) {
+            FreeCamera& fc = freeCamera();
+            const float dt = std::clamp(GetFrameTime(), 0.0f, 0.1f);
+            const float headY = r.camWorld.fpHeadValid ? r.fpHeadOffset[1] : r.cam->tun.height;
+            float fx = pl->xf.m.fwd[0], fz = pl->xf.m.fwd[2];
+            const float fl = std::sqrt(fx * fx + fz * fz);
+            if (fl > 1e-4f) { fx /= fl; fz /= fl; } else { fx = 0.0f; fz = 1.0f; }
+            const float playerYaw = std::atan2(fx, fz);
+            if (!fc.fpEyeInit) {
+                fc.fpHead[1] = headY;
+                for (int k = 0; k < 3; ++k) fc.fpPrevPos[k] = plPos[k];
+                fc.fpSpeed = 0.0f;
+                fc.fpLookYaw = playerYaw;
+                fc.fpEyeInit = true;
+            }
+            // speed from the distance actually covered (eased)
+            const float mdx = plPos[0] - fc.fpPrevPos[0], mdz = plPos[2] - fc.fpPrevPos[2];
+            float moved = std::sqrt(mdx * mdx + mdz * mdz);
+            if (moved > 60.0f) moved = 0.0f;   // a warp / floor change, not a step
+            for (int k = 0; k < 3; ++k) fc.fpPrevPos[k] = plPos[k];
+            const float inst = dt > 0.0f ? moved / dt : 0.0f;
+            fc.fpSpeed += (inst - fc.fpSpeed) * (1.0f - std::exp(-dt / 0.15f));
+            const float run = std::clamp(fc.fpSpeed / 360.0f, 0.0f, 1.0f);
+            const float idle = 1.0f - std::clamp(fc.fpSpeed / 40.0f, 0.0f, 1.0f);
+            // the eye height follows the standing head height only, slowly (attacks, ducks and runs do not move it)
+            if (fc.fpSpeed < 15.0f) fc.fpHead[1] += (headY - fc.fpHead[1]) * (1.0f - std::exp(-dt / 1.5f));
+            // view direction: the player's facing; with a lock-on target, eased toward the target every frame (the
+            // lock-on turn FUN_00128fc0 runs in 30 Hz steps that can overshoot close up)
+            if (const PlayerControl* ctl = playerCtl(); ctl != nullptr && ctl->target != nullptr) {
+                const auto& tp = ctl->target->xf.m.pos;
+                const float tx = tp[0] - plPos[0], tz = tp[2] - plPos[2];
+                const float want = (tx * tx + tz * tz > 25.0f * 25.0f) ? std::atan2(tx, tz) : fc.fpLookYaw;
+                fc.fpLookYaw += std::remainder(want - fc.fpLookYaw, 6.2831853f) * (1.0f - std::exp(-dt * 7.0f));
+            } else {
+                fc.fpLookYaw += std::remainder(playerYaw - fc.fpLookYaw, 6.2831853f) * (1.0f - std::exp(-dt * 30.0f));
+            }
+            const float vx = std::sin(fc.fpLookYaw), vz = std::cos(fc.fpLookYaw);
+            static const bool traceFp = std::getenv("BAROQUE_TRACE_FP") != nullptr;   // PORT: debug trace
+            if (traceFp) std::fprintf(stderr, "fp t=%llu player %.2f view %.2f\n", static_cast<unsigned long long>(engine().tickCount), playerYaw * 57.29578f, fc.fpLookYaw * 57.29578f);
+            // our own step bob (one dip per step, a sway per stride) and breathing (about one breath in 4.5 s)
+            const float stepLen = 55.0f + 65.0f * run;   // units per step: walk .. run
+            fc.fpStepPhase = std::fmod(fc.fpStepPhase + 3.14159265f * moved / stepLen, 6.2831853f * 64.0f);
+            fc.fpTime = std::fmod(fc.fpTime + dt, 1000.0f);
+            const float amp = std::clamp(fc.fpSpeed / 90.0f, 0.0f, 1.0f) * (1.2f + 2.3f * run);
+            const float bobY = -amp * std::fabs(std::sin(fc.fpStepPhase));
+            const float sway = amp * 0.45f * std::sin(fc.fpStepPhase * 0.5f);
+            const float breath = std::sin(fc.fpTime * 6.2831853f * 0.22f);
+            const float lean = 6.0f + 30.0f * run;       // forward of the player's position (the run lean)
+            const float eye[3] = {plPos[0] + vx * lean - vz * sway, plPos[1] + fc.fpHead[1] + 10.0f + bobY + idle * 0.9f * breath,
+                                  plPos[2] + vz * lean + vx * sway};
+            const float pr = (fc.fpPitchDeg + idle * 0.35f * breath + bobY * 0.15f) * 3.14159265f / 180.0f;
+            const float look[3] = {vx * std::cos(pr), -std::sin(pr), vz * std::cos(pr)};
+            const float b[3] = {-look[0], -look[1], -look[2]};            // camera +0x70: target -> eye
+            const float rt[3] = {b[2] / std::cos(pr), 0.0f, -b[0] / std::cos(pr)};   // worldUp x b, normalised
+            const float up[3] = {b[1] * rt[2] - b[2] * rt[1], b[2] * rt[0] - b[0] * rt[2], b[0] * rt[1] - b[1] * rt[0]};
+            const float* rows[3] = {rt, up, b};
+            for (int row = 0; row < 3; ++row)
+                for (int k = 0; k < 3; ++k) camM.m[size_t(row * 4 + k)] = rows[row][k];
+            camM.m[12] = eye[0]; camM.m[13] = eye[1]; camM.m[14] = eye[2];
+        }
+    } else if (havePlayer && !evCam && (r.ctl.flags & 0x20u) != 0 && r.camWorld.fpHeadValid) {
+        // PORT: original first person: FUN_0013e340 keeps the eye above the player's position; the run animation
+        // leans the head ahead of it, into view. The presented eye moves to the head joint's x / z (presentation only).
+        camM.m[12] = plPos[0] + r.fpHeadOffset[0];
+        camM.m[14] = plPos[2] + r.fpHeadOffset[2];
+    } else if (havePlayer && !evCam && freeCamera().active) {
+        // PORT (free camera only): while L2 holds a lock-on target, the camera swings round behind the player to keep
+        // the target in view (the original camera has no such tracking; there the lock-on only turns the character)
+        if (const PlayerControl* ctl = playerCtl(); ctl != nullptr && ctl->target != nullptr && !engine().paused()) {
+            const auto& tp = ctl->target->xf.m.pos;
+            const float dx = plPos[0] - tp[0], dz = plPos[2] - tp[2];
+            if (dx * dx + dz * dz > 40.0f * 40.0f) {
+                FreeCamera& fc = freeCamera();
+                float diff = std::atan2(dx, dz) - fc.yaw;   // back(yaw) = target -> player: the eye behind the player
+                diff = std::remainder(diff, 6.2831853f);
+                const float k = 1.0f - std::exp(-5.0f * std::min(GetFrameTime(), 0.1f));
+                fc.yaw += diff * k;
+            }
+        }
         const float pp[3] = {plPos[0], plPos[1], plPos[2]};
         float fw[4][4];
         freeCameraMatrix(r.world.get(), pp, r.cam->tun.height, r.cam->tun.dist, r.cam->tun.defaultPitch, GetFrameTime(), fw);
@@ -1784,10 +1919,26 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
     r.renderer.begin(view, proj);
     const Chr* cutPlayer = updateSeeThrough(r, camM, view, proj, havePlayer && !evCam, plPos, draws, screenW, screenH);
     r.renderer.begin(view, proj);   // PORT: rebind after the silhouette mask pass
+    // PORT (first person): the eye sits 10 above the Head joint, inside the player's own head. The PS2's VU1 renderer
+    // drops whole triangles that reach past the near plane instead of clipping them, so there the head vanished; a GL
+    // clip leaves the inside of the face on screen. Only the player's own pixels nearer than kFpHeadClear are dropped
+    // (the body further down and every other character stay).
+    const Chr* fpPlayer = nullptr;
+    if (!evCam && (r.ctl.flags & 0x20u) != 0 && cutPlayer == nullptr) {
+        constexpr float kFpHeadClear = 28.0f;
+        fpPlayer = characters().player();
+        alchemy::SceneRenderer::CutParams fc;
+        fc.enabled = true;
+        fc.floorY = -1.0e9f;
+        fc.chrNearFade[0] = kFpHeadClear;
+        fc.chrNearFade[1] = kFpHeadClear + 0.01f;
+        r.renderer.setCut(fc);
+        r.renderer.setCutMeshes(nullptr);
+    }
     for (int pass = 0; pass < 2; ++pass) {
         if (r.world && !r.worldHidden) r.world->draw(r.renderer, pass);   // FUN_0011ed90 hides the floor root
         for (const present::DrawChr& d : draws) {
-            r.renderer.setCutAllowed(d.c != cutPlayer);   // PORT: the player is never dithered
+            r.renderer.setCutAllowed(fpPlayer != nullptr ? d.c == fpPlayer : d.c != cutPlayer);   // PORT: the player is never dithered (first person: only it)
             r.renderer.setCutUniform(seeThroughChr(d.c));
             alchemy::Mat4 lw;
             if (lust != nullptr && lustSwap(r, d, camM, &lw)) {

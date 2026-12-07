@@ -1,10 +1,12 @@
 #pragma once
-// PORT-ONLY (not original): free mouse camera for keyboard + mouse play (work/reports/CAMERA_NATIVE.md §7).
+// PORT-ONLY (not original): free orbit camera, turned by the mouse, the gamepad's right stick or the camera keys
+// (work/reports/CAMERA_NATIVE.md §7).
 //
-// The PS2 had no mouse. The original gameplay camera (game/camera.*, FUN_0013e340) keeps running untouched every tick
-// and stays the camera for gamepad play. While the free camera is active (controls.ini [mouse] free_camera, default
-// `auto` = the last input device was the keyboard / mouse) the presentation draws this orbit camera instead of the
-// original one, and the player movement FUN_0013cf90 reads this camera's ground axes instead of camera +0x70 / +0x58.
+// The original gameplay camera (game/camera.*, FUN_0013e340) keeps running untouched every tick. While the free camera
+// is active (controls.ini [mouse] free_camera: `on` (default) with any device, `mouse` only while keyboard / mouse is the
+// last input device, `off` never) the presentation draws this orbit camera instead of the original one, and the player
+// movement FUN_0013cf90 reads this camera's ground axes instead of camera +0x70 / +0x58. The right stick is read every
+// presented frame (platform::cameraStickDegrees -> freeCameraLook), like the mouse.
 // Event and conversation cameras still take over as in the original (they are a different camera source).
 //
 //   pivot  = player position + (0, preset height, 0)            (FUN_0013e340: target.y = height + player.y)
@@ -33,7 +35,22 @@ struct FreeCamera {
     float yaw = 0.0f;           // radians; back = (sin yaw, 0, cos yaw)
     float elevDeg = 0.0f;       // eye elevation above the pivot in degrees; + = above, looking down
     float shownDist = -1.0f;    // presentation: boom length drawn last frame (-1 = snap)
+    // PORT: smooth first person (Game Config > CAMERA SETTING first person, 0x50b620 & 0x20, while the free camera mode
+    // is on): look input turns the player every presented frame and tilts fpPitchDeg; the view is drawn from the
+    // presented player's head along its facing (game_scene.cpp), and movement follows that facing.
+    bool fpActive = false;
+    float fpPitchDeg = 0.0f;    // + = looking down
+    // presentation of the smooth first person (game_scene.cpp): the head joint offset eased every frame (the joint
+    // itself only moves on the 30 Hz animation ticks), our own step bob and idle breathing
+    bool fpEyeInit = false;
+    float fpHead[3] = {0.0f, 0.0f, 0.0f};
+    float fpPrevPos[3] = {0.0f, 0.0f, 0.0f};
+    float fpSpeed = 0.0f;       // eased horizontal speed (units / s)
+    float fpStepPhase = 0.0f;   // radians; one step = pi
+    float fpTime = 0.0f;
+    float fpLookYaw = 0.0f;     // view yaw (back(yaw) convention of the facing: atan2(fwd.x, fwd.z))
 };
+inline constexpr float kFreeFpPitchMaxDeg = 60.0f;
 
 inline constexpr float kFreeCamElevMinDeg = -35.0f;   // lowest eye (looking up at the player)
 inline constexpr float kFreeCamElevMaxDeg = 70.0f;    // highest eye (looking down on the player)
@@ -52,6 +69,7 @@ inline FreeCamera& freeCamera() {
     return c;
 }
 inline bool freeCameraActive() { return freeCamera().active; }
+inline bool freeFirstPersonActive() { return freeCamera().fpActive; }
 
 // Mouse look in degrees: yawDegRight > 0 turns the view right, pitchDegDown > 0 looks down (eye rises).
 inline void freeCameraLook(float yawDegRight, float pitchDegDown) {

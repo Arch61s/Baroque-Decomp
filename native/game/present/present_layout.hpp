@@ -1,5 +1,5 @@
 #pragma once
-// PORT widescreen layout (PRESENTATION_PLAN.md 3.2 / 3.4, user decision 2026-10-10):
+// PORT widescreen layout (PRESENTATION_PLAN.md 3.2 / 3.4, design decision 2026-10-10):
 //  * the 3-D scene is Hor+ (vertical FOV of the original 4:3 picture kept, wider windows see more at the sides);
 //  * the presented area is the window clamped to [4:3, max_aspect] (black pillars beyond the cap, letterbox below 4:3);
 //  * the 512x448 UI raster maps onto the centred 4:3 box; the area adds `delta` raster units on each side

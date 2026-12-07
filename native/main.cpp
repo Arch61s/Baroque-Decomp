@@ -50,6 +50,7 @@
 //          --simulate-minimize TICK FRAMES (the same, minimised: nothing is presented), --window-test TICK (from tick
 //          TICK: borderless, windowed, resize 960x540 and back on the hidden window; flags logged to baroque.log).
 #include "audio/sound_system.hpp"
+#include "game/post/crt_filter.hpp"   // PORT: CRT filter
 #include "game/character/ai.hpp"
 #include "game/character/character.hpp"
 #include "game/character/combat.hpp"
@@ -112,18 +113,74 @@ namespace {
 
 constexpr double kTickSeconds = 1001.0 / 30000.0;   // 29.97 Hz (one displayed frame of the original)
 
-void present(int w, int h, float alpha) {
+void presentFrame(int w, int h, float alpha) {
     ClearBackground(BLACK);
     if (w <= 0 || h <= 0) return;   // PORT (window focus): minimised window (0x0 framebuffer): no targets of size 0
     if (const video::MoviePlayer* m = game::movieActive()) {
         m->draw(w, h);
         return;
     }
-    if (game::gameRender3D(w, h, alpha)) {   // 3-D pass when the Game scene is active (FUN_001075a0)
+    // PORT (PC SETTINGS > RESOLUTION): the 3-D pass at a lower resolution into its own target, stretched over the
+    // window; the overlays and the 2-D layer stay at the window resolution
+    const int res = game::present::portSettings().resolution;
+    int rw = w, rh = h;
+    if (res == 1 || res == 2) {
+        const float k = res == 1 ? 0.75f : 0.5f;
+        rw = std::max(64, int(std::lround(float(w) * k)));
+        rh = std::max(64, int(std::lround(float(h) * k)));
+    } else if (res == 3 && h > 480) {
+        rh = 480;
+        rw = std::max(64, int(std::lround(float(w) * 480.0f / float(h))));
+    }
+    const bool scaled = rw != w || rh != h;
+    static RenderTexture2D lowRes{};
+    unsigned display = 0;
+    if (scaled) {
+        display = rlGetActiveFramebuffer();
+        rlDrawRenderBatchActive();
+        if (lowRes.id == 0 || lowRes.texture.width != rw || lowRes.texture.height != rh) {
+            if (lowRes.id != 0) UnloadRenderTexture(lowRes);
+            lowRes = LoadRenderTexture(rw, rh);   // colour + depth
+            SetTextureFilter(lowRes.texture, TEXTURE_FILTER_BILINEAR);
+        }
+        rlEnableFramebuffer(lowRes.id);
+        rlViewport(0, 0, rw, rh);
+        rlMatrixMode(RL_PROJECTION); rlLoadIdentity(); rlOrtho(0.0, double(rw), double(rh), 0.0, 0.0, 1.0);
+        rlMatrixMode(RL_MODELVIEW); rlLoadIdentity();
+        rlClearColor(0, 0, 0, 255);
+        rlClearScreenBuffers();
+    }
+    const bool drew3d = game::gameRender3D(rw, rh, alpha);   // 3-D pass when the Game scene is active (FUN_001075a0)
+    if (scaled) {
+        rlDrawRenderBatchActive();
+        if (display != 0) rlEnableFramebuffer(display); else rlDisableFramebuffer();
+        rlViewport(0, 0, w, h);
+        rlMatrixMode(RL_PROJECTION); rlLoadIdentity(); rlOrtho(0.0, double(w), double(h), 0.0, 0.0, 1.0);
+        rlMatrixMode(RL_MODELVIEW); rlLoadIdentity();
+        if (drew3d) {
+            rlDisableDepthTest();
+            DrawTexturePro(lowRes.texture, Rectangle{0.0f, 0.0f, float(rw), -float(rh)}, Rectangle{0.0f, 0.0f, float(w), float(h)},
+                           Vector2{0.0f, 0.0f}, 0.0f, WHITE);
+            rlDrawRenderBatchActive();
+        }
+    }
+    if (drew3d) {
         game::hudDrawWindowOverlay(w, h, alpha);   // PORT: keyboard + mouse gun reticle (game/hud/gun_reticle.cpp)
         game::renderer2d().drawPillars(w, h);   // PORT: max-aspect cap (the 3-D pass covers the whole window)
     }
     game::renderer2d().drawSprites(w, h);
+}
+
+// PORT: the CRT filter (PC SETTINGS > EFFECTS, game/post/crt_filter.hpp) draws the whole frame offscreen first
+int gDevCameraOption = -1;   // PORT test: --option-camera N TICK (Game Config camera word: 1 / 2 reverse, 4 first person)
+long gDevCameraOptionTick = -1;
+void present(int w, int h, float alpha) {
+    if (!(w > 0 && h > 0 && game::post::crtActive())) {
+        presentFrame(w, h, alpha);
+        return;
+    }
+    if (game::post::crtBegin(w, h)) presentFrame(w, h, alpha);
+    game::post::crtEnd();
 }
 
 // PORT test option --logic-hash: FNV-1a 64 over the logic state of one tick (PRESENTATION_PLAN.md I5). The
@@ -424,7 +481,7 @@ int main(int argc, char** argv) {
     const char* devRestoreState = nullptr;   // PORT (dev): --restore-state PATH (applied once, see devApplyRestoreState)
     // PORT: --stick LX LY FROM TO (repeatable): scripted left stick raw values (0..255, 128 = centre) on ticks
     // FROM..TO-1; --shot-also PATH TICK (repeatable): an extra capture at TICK in the same --shot run
-    struct ScriptedStick { int lx, ly; long from, to; } stickScript[32] = {};
+    struct ScriptedStick { int lx, ly; long from, to; bool right; } stickScript[32] = {};   // right: --rstick RX RY FROM TO
     int stickScriptCount = 0;
     struct ExtraShot { const char* path; long tick; } extraShots[256] = {};
     int extraShotCount = 0;
@@ -461,6 +518,11 @@ int main(int argc, char** argv) {
         }
         if (std::strcmp(argv[i], "--port-set") == 0 && i + 1 < argc) portSets.push_back(argv[i + 1]);
         if (std::strcmp(argv[i], "--present-per-tick") == 0 && i + 1 < argc) presentPerTick = std::atoi(argv[i + 1]);
+        if (std::strcmp(argv[i], "--option-camera") == 0 && i + 2 < argc) {   // PORT test
+            gDevCameraOption = std::atoi(argv[i + 1]);
+            gDevCameraOptionTick = std::atol(argv[i + 2]);
+        }
+
         if (std::strcmp(argv[i], "--logic-hash") == 0 && i + 1 < argc) logicHashPath = argv[i + 1];
         if (std::strcmp(argv[i], "--shot") == 0 && i + 2 < argc) {
             shotPath = argv[i + 1];
@@ -481,7 +543,10 @@ int main(int argc, char** argv) {
         }
         if (std::strcmp(argv[i], "--press-start-at") == 0 && i + 1 < argc) pressStartAt = std::atol(argv[i + 1]);
         if (std::strcmp(argv[i], "--stick") == 0 && i + 4 < argc && stickScriptCount < 32) {   // PORT: test option
-            stickScript[stickScriptCount++] = {std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atol(argv[i + 3]), std::atol(argv[i + 4])};
+            stickScript[stickScriptCount++] = {std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atol(argv[i + 3]), std::atol(argv[i + 4]), false};
+        }
+        if (std::strcmp(argv[i], "--rstick") == 0 && i + 4 < argc && stickScriptCount < 32) {  // PORT: test option (right stick)
+            stickScript[stickScriptCount++] = {std::atoi(argv[i + 1]), std::atoi(argv[i + 2]), std::atol(argv[i + 3]), std::atol(argv[i + 4]), true};
         }
         if (std::strcmp(argv[i], "--walk-to") == 0 && i + 4 < argc && walkScriptCount < 32) {   // PORT: test option
             walkScript[walkScriptCount++] = {float(std::atof(argv[i + 1])), float(std::atof(argv[i + 2])),
@@ -574,6 +639,7 @@ int main(int argc, char** argv) {
             platform::log(std::string("--port-set: ignored ") + kv);
     }
     const game::present::PortSettings& portCfg = game::present::portSettings();
+    game::ui::textures().setSmooth(portCfg.hudSmooth);   // PORT: hud_smooth
     game::setScreenLayoutProvider(&game::present::presentLayout);   // PORT widescreen layout of the 3-D / 2-D passes
     // PORT: --shot runs headless (hidden window) so scripted verification never pops a window on the desktop
     const bool vsync = shotPath == nullptr && game::present::wantsVsync(portCfg);
@@ -883,6 +949,14 @@ int main(int argc, char** argv) {
             }
         }
         platform::inputHostFrame();   // PORT: tap latching + wheel queue (CONTROLS_NATIVE.md), once per host frame
+        // PORT: the gamepad's right stick and the camera keys turn the free camera every presented frame (smooth at any
+        // frame rate; gameMouseLook ignores it behind menus / pause / events). --shot runs: one tick per frame.
+        if (game::gameActive() && !focusPaused) {
+            float dt = shotPath != nullptr ? float(kTickSeconds) : GetFrameTime();
+            if (dt > 0.1f) dt = 0.1f;
+            float yaw = 0.0f, pitch = 0.0f;
+            if (platform::cameraStickDegrees(dt, &yaw, &pitch)) game::gameMouseLook(yaw, pitch, false);
+        }
         // PORT: mouse menu layer input for this presented frame (window pixels -> 512x448 UI raster)
         game::ui::mouse::setEnabled(!mouseLocked);
         if (!mouseLocked) {
@@ -958,6 +1032,10 @@ int main(int argc, char** argv) {
                     p->status.block.statusMask |= 0x10000u;
                 }
             }
+            if (gDevCameraOptionTick >= 0 && long(game::engine().tickCount) == gDevCameraOptionTick) {   // PORT: --option-camera
+                game::options().camera = uint32_t(gDevCameraOption);
+                gDevCameraOptionTick = -1;
+            }
             if (devWarp.tick >= 0 && long(game::engine().tickCount) == devWarp.tick && game::gameActive()) {   // PORT: --warp-to
                 if (game::Chr* p = game::characters().player()) {
                     p->xf.m.pos[0] = devWarp.x;
@@ -1008,8 +1086,10 @@ int main(int argc, char** argv) {
             }
             for (int s = 0; s < stickScriptCount; ++s) {   // PORT: --stick (verification only)
                 const long t = long(game::engine().tickCount);
-                if (shotPath != nullptr && stickScript[s].from <= t && t < stickScript[s].to)
-                    platform::injectStick(stickScript[s].lx, stickScript[s].ly, 1);
+                if (shotPath != nullptr && stickScript[s].from <= t && t < stickScript[s].to) {
+                    if (stickScript[s].right) platform::injectRightStick(stickScript[s].lx, stickScript[s].ly, 1);
+                    else platform::injectStick(stickScript[s].lx, stickScript[s].ly, 1);
+                }
             }
             for (int s = 0; s < lookScriptCount; ++s) {   // PORT: --mouse-look (verification only)
                 const long lt = long(game::engine().tickCount);

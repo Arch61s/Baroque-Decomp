@@ -19,6 +19,7 @@ void ensureLoaded() {
 // ---- test hooks / mouse menu hook ----------------------------------------------------------------------------------
 uint32_t gInjectMask = 0; int gInjectPolls = 0; uint32_t (*gPollHook)() = nullptr;
 int gStickLx = 128, gStickLy = 128, gStickPolls = 0;
+int gRStickX = 128, gRStickY = 128, gRStickPolls = 0;   // injectRightStick
 
 // ---- per host frame latches (inputHostFrame) -----------------------------------------------------------------------
 uint32_t gLatched = 0;            // buttons tapped during a host frame, ORed into the next sample
@@ -189,10 +190,54 @@ int activeGamepadIndex() { ensureLoaded(); return activeGamepad(gControls); }
 void setFreeCameraOverride(int mode) { gFreeCamOverride = mode; }
 bool freeCameraEnabled() {
     ensureLoaded();
-    const int mode = gFreeCamOverride >= 0 ? gFreeCamOverride : gControls.freeCamera;
-    if (mode == 1) return true;
-    if (mode == 2) return false;
-    return !gLastGamepad;
+    if (gFreeCamOverride >= 0) return gFreeCamOverride == 1;   // test override: 1 on, 2 off
+    const int mode = gControls.freeCamera;
+    if (mode == 0) return true;            // free camera with any device
+    if (mode == 2) return false;           // original camera only
+    return !gLastGamepad;                  // keyboard / mouse only
+}
+
+void stickLookDegrees(float x, float y, float dt, const Controls& c, float* yawDeg, float* pitchDeg) {
+    *yawDeg = *pitchDeg = 0.0f;
+    const float m = std::sqrt(x * x + y * y);
+    if (!(m > kStickDeadZone) || !(dt > 0.0f)) return;
+    float t = (m - kStickDeadZone) / (1.0f - kStickDeadZone);   // radial dead zone, rescaled to 0..1
+    if (t > 1.0f) t = 1.0f;
+    const float curve = 0.3f * t + 0.7f * t * t;                // fine control near the centre, full speed at the rim
+    float speed = c.stickSpeed;
+    if (!(speed > 0.05f)) speed = 0.05f;
+    if (speed > 4.0f) speed = 4.0f;
+    const float k = curve * speed * dt / m;
+    *yawDeg = x * k * kStickYawDegPerSec * (c.mouseInvertX ? -1.0f : 1.0f);
+    *pitchDeg = y * k * kStickPitchDegPerSec * (c.mouseInvertY ? -1.0f : 1.0f);
+}
+
+bool cameraStickDegrees(float dt, float* yawDeg, float* pitchDeg) {
+    ensureLoaded();
+    *yawDeg = *pitchDeg = 0.0f;
+    const Controls& c = gControls;
+    float x = 0.0f, y = 0.0f;
+    if (IsWindowReady() && !gBlocked) {   // camera keys (default I J K L): full deflection
+        x = (anyKeyDown(c.bind[IN_RS_RIGHT]) ? 1.0f : 0.0f) - (anyKeyDown(c.bind[IN_RS_LEFT]) ? 1.0f : 0.0f);
+        y = (anyKeyDown(c.bind[IN_RS_DOWN]) ? 1.0f : 0.0f) - (anyKeyDown(c.bind[IN_RS_UP]) ? 1.0f : 0.0f);
+        const float l = std::sqrt(x * x + y * y);
+        if (l > 1.0f) { x /= l; y /= l; }
+    }
+    float gx = 0.0f, gy = 0.0f;
+    if (gRStickPolls > 0) {   // test hook (injectRightStick)
+        gx = static_cast<float>(gRStickX - 128) / 127.0f;
+        gy = static_cast<float>(gRStickY - 128) / 127.0f;
+    } else if (IsWindowReady()) {
+        if (const int gp = activeGamepad(c); gp >= 0) {   // padAllowed() inside: unfocused -> no gamepad by default
+            gx = GetGamepadAxisMovement(gp, GAMEPAD_AXIS_RIGHT_X);
+            gy = GetGamepadAxisMovement(gp, GAMEPAD_AXIS_RIGHT_Y);
+        }
+    }
+    if (gx * gx + gy * gy > x * x + y * y) { x = gx; y = gy; }   // the larger deflection wins (as pollInput)
+    if (x > 1.0f) x = 1.0f; else if (x < -1.0f) x = -1.0f;
+    if (y > 1.0f) y = 1.0f; else if (y < -1.0f) y = -1.0f;
+    stickLookDegrees(x, y, dt, c, yawDeg, pitchDeg);
+    return *yawDeg != 0.0f || *pitchDeg != 0.0f;
 }
 
 void inputHostFrame() {
@@ -282,6 +327,7 @@ bool anyGameInputPressed() {
 void injectButtons(uint32_t mask, int polls) { gInjectMask = mask; gInjectPolls = polls; }
 void setPollHook(uint32_t (*hook)()) { gPollHook = hook; }   // PORT: mouse menu layer
 void injectStick(int lx, int ly, int polls) { gStickLx = lx; gStickLy = ly; gStickPolls = polls; }   // test hook
+void injectRightStick(int rx, int ry, int polls) { gRStickX = rx; gRStickY = ry; gRStickPolls = polls; }   // test hook
 
 PadSample pollInput() {
     ensureLoaded();
@@ -338,6 +384,7 @@ PadSample pollInput() {
         }
     }
     if (gStickPolls > 0) { s.lx = gStickLx; s.ly = gStickLy; --gStickPolls; }   // test hook (injectStick)
+    if (gRStickPolls > 0) { s.rx = gRStickX; s.ry = gRStickY; --gRStickPolls; }   // test hook (injectRightStick)
     return s;
 }
 }

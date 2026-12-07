@@ -55,7 +55,7 @@ const char* const kSlash = "\x81^";           // 0x44c110 full-width slash (GAME
 uint32_t col(uint32_t rgb, unsigned alpha) { return rgb + (alpha << 24); }
 
 int gFrom = 0;                    // 0: opened from OPTION, 1: from GAME CONFIG (Circle returns there)
-signed char gSettingsCursor = 1;  // persists across the pages like gConfigCursor
+signed char gSettingsCursor = 0;  // persists across the pages like gConfigCursor
 signed char gBindCursor = 0;
 
 // ---- shared base: frame, title, scroll list, game-scene handling ---------------------------------------------------
@@ -171,47 +171,55 @@ protected:
 };
 
 // ---- PC SETTINGS ---------------------------------------------------------------------------------------------------
+// PORT: four tabs (GENERAL / EFFECTS / CAMERA / CONTROLS) on one page instead of one long scrolling list; L1 / R1 (Q / E,
+// or a click on a tab) switch the tab. Each tab fits the page (tab bar on row 0, at most nine rows below it), so the
+// list never scrolls. "Default Settings" (the last row of every tab) resets the whole page as before.
 enum Line {
-    kHeadDisplay, kWindowMode, kFrameRate, kInterp, kAspect, kHud, kGrain, kBloom, kVoice,
-    kHeadControls, kMouseCam, kMouseSpeed, kInvertX, kInvertY, kAimAssist, kAttackDir, kPadPrompts, kBindings, kDefaults,
+    kWindowMode, kFrameRate, kResolution, kInterp, kAspect, kHud, kHudSmooth, kVoice,
+    kGrain, kBloom, kCrt, kCrtSignal, kCrtCurve,
+    kMouseCam, kMouseSpeed, kStickSpeed, kInvertX, kInvertY,
+    kAimAssist, kAttackDir, kPadPrompts, kBindings,
+    kDefaults,
     kLineCount
 };
-enum Kind { kHead, kList, kSelect, kSlider, kPage, kAction };
+enum Kind { kList, kSelect, kSlider, kPage, kAction };
 struct LineDef {
+    int tab;            // -1: every tab (Default Settings)
     Kind kind;
     const char* label;
-    const char* help;
+    const char* help;   // one line: the original's help box fits a single line of text
     int count;
     const char* names[6];
 };
+constexpr int kTabCount = 4;
+const char* const kTabNames[kTabCount] = {"GENERAL", "EFFECTS", "CAMERA", "CONTROLS"};
 // value names: "ON" / "OFF" / "Normal" / "Reverse" are the original strings 0x47 / 0x48 / 0x4b / 0x4c
 const LineDef kLines[kLineCount] = {
-    {kHead, "DISPLAY", "", 0, {}},
-    {kList, "WINDOW MODE", "Play in a window or borderless fullscreen.\nAlt+Enter also switches", 2, {"Window", "Borderless"}},
-    {kSelect, "FRAME RATE", "Frames shown per second. The original runs at 30;\nVSync matches your monitor", 6,
+    {0, kList, "WINDOW MODE", "Window or borderless fullscreen (also Alt+Enter)", 2, {"Window", "Borderless"}},
+    {0, kSelect, "FRAME RATE", "Frames per second. The original runs at 30", 6,
      {"VSync", "30", "60", "120", "144", "Unlimited"}},
-    {kList, "INTERPOLATION", "Smoother motion above 30 fps by drawing in-between\nframes. OFF is the original", 2, {"ON", "OFF"}},
-    {kList, "ASPECT RATIO", "Screen shape. 4:3 is the original; 16:9 and 21:9\nshow more. Auto fills the window", 4,
-     {"Auto", "16:9", "21:9", "4:3"}},
-    {kList, "HUD LAYOUT", "Edge: HUD at the screen edges.\n4:3: HUD where the original had it", 2, {"Edge", "4:3"}},
-    {kList, "FILM GRAIN", "The grainy screen noise of the original.\nOFF leaves it out of the picture", 2, {"ON", "OFF"}},
-    {kList, "BLOOM", "The glow around bright things. It is drawn at the PS2's\nlow resolution; OFF leaves it out of the picture", 2, {"ON", "OFF"}},
-    {kList, "VOICES", "Language of the spoken dialogue.\nThe text stays English", 2, {"Japanese", "English"}},
+    {0, kList, "RESOLUTION", "Lower draws the 3-D world faster. HUD stays sharp", 4, {"Native", "75%", "50%", "480p"}},
+    {0, kList, "INTERPOLATION", "Smoother motion above 30 fps. OFF: the original", 2, {"ON", "OFF"}},
+    {0, kList, "ASPECT RATIO", "4:3 is the original; wider shows more", 4, {"Auto", "16:9", "21:9", "4:3"}},
+    {0, kList, "HUD LAYOUT", "Edge: at the screen edges. 4:3: the original", 2, {"Edge", "4:3"}},
+    {0, kList, "HUD SMOOTHING", "Antialiasing of HUD and menus. OFF: crisp pixels", 2, {"ON", "OFF"}},
+    {0, kList, "VOICES", "Spoken language; the text stays English", 2, {"Japanese", "English"}},
     // PORT: no background options; the game always pauses (and mutes) while another window is active
-    {kHead, "CAMERA & CONTROLS", "", 0, {}},
-    {kList, "MOUSE CAMERA", "Turn the camera with the mouse. Auto: on with\nkeyboard and mouse, off with a controller", 3,
-     {"Auto", "ON", "OFF"}},
-    {kSlider, "MOUSE SPEED", "How fast the mouse turns the camera", 11, {}},
-    {kList, "LEFT-RIGHT", "Reverse turns the camera the other way when the\nmouse moves left or right", 2, {"Normal", "Reverse"}},
-    {kList, "UP-DOWN", "Reverse tilts the camera the other way when the\nmouse moves up or down", 2, {"Normal", "Reverse"}},
-    {kList, "AIM ASSIST", "Mouse attacks turn toward nearby enemies.\nOFF: they go exactly where you aim", 3,
-     {"OFF", "Subtle", "Strong"}},
-    {kList, "ATTACK DIRECTION", "Camera: mouse attacks go where the camera looks.\nCharacter: where the character faces", 2,
-     {"Camera", "Character"}},
-    {kList, "BUTTON PROMPTS", "Button pictures shown with a controller. Original:\nthe PlayStation buttons. Auto: by the pad's name", 3,
-     {"Original", "Xbox", "Auto"}},
-    {kPage, "KEY BINDINGS", "Change the keyboard keys and mouse buttons", 0, {}},
-    {kAction, nullptr, nullptr, 0, {}},   // "Default Settings" (str 0x38 / help 0x42)
+    {1, kList, "FILM GRAIN", "The original's grainy screen noise", 2, {"ON", "OFF"}},
+    {1, kList, "BLOOM", "The original's glow around bright things", 2, {"ON", "OFF"}},
+    {1, kList, "CRT FILTER", "A picture tube: home TV, or a sharp studio monitor", 3, {"OFF", "TV", "Monitor"}},
+    {1, kSelect, "CRT SIGNAL", "Cable into the CRT: Composite blurs colours most", 3, {"RGB", "S-Video", "Composite"}},
+    {1, kList, "CRT CURVE", "The rounded glass of a picture tube", 2, {"ON", "OFF"}},
+    {2, kList, "CAMERA", "Free: mouse and stick turn it. PS2: the original", 3, {"Free", "Mouse", "PS2"}},
+    {2, kSlider, "MOUSE SPEED", "How fast the mouse turns the camera", 11, {}},
+    {2, kSlider, "STICK SPEED", "How fast the right stick turns the camera", 11, {}},
+    {2, kList, "LEFT-RIGHT", "Reverse the free camera's left-right turning", 2, {"Normal", "Reverse"}},
+    {2, kList, "UP-DOWN", "Reverse the free camera's up-down tilt", 2, {"Normal", "Reverse"}},
+    {3, kList, "AIM ASSIST", "Mouse attacks turn toward nearby enemies", 3, {"OFF", "Subtle", "Strong"}},
+    {3, kList, "ATTACK DIRECTION", "Where mouse attacks go: camera or facing", 2, {"Camera", "Character"}},
+    {3, kList, "BUTTON PROMPTS", "Controller button pictures (Auto: by pad name)", 3, {"Original", "Xbox", "Auto"}},
+    {3, kPage, "KEY BINDINGS", "Change the keyboard keys and mouse buttons", 0, {}},
+    {-1, kAction, nullptr, nullptr, 0, {}},   // "Default Settings" (str 0x38 / help 0x42)
 };
 constexpr float kAspects[4] = {present::kAutoAspect, 16.0f / 9.0f, 21.0f / 9.0f, 4.0f / 3.0f};
 constexpr float kSpeedScale[11] = {0.3f, 0.4f, 0.5f, 0.6f, 0.8f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 2.5f};
@@ -219,8 +227,32 @@ constexpr float kSensX = 0.15f, kSensY = 0.12f;   // controls.ini defaults (sens
 
 const char* lineLabel(int l) { return l == kDefaults ? str(0x38) : kLines[l].label; }
 const char* lineHelp(int l) { return l == kDefaults ? str(0x42) : kLines[l].help; }
-bool selectable(int l) { return kLines[l].kind != kHead; }
-bool isDisplayLine(int l) { return l > kHeadDisplay && l < kHeadControls; }
+bool isPortLine(int l) { return l <= kCrtCurve; }
+// PORT: rows that only matter with another setting on are greyed out and skipped while it is off (the CRT details
+// without the CRT filter; the free-camera and mouse-attack rows with CAMERA = PS2)
+bool lineEnabled(int l) {
+    switch (l) {
+    case kCrtSignal: case kCrtCurve: return present::portSettings().crt != 0;
+    case kMouseSpeed: case kStickSpeed: case kInvertX: case kInvertY: case kAimAssist: case kAttackDir:
+        return platform::controls().freeCamera != 2;
+    default: return true;
+    }
+}   // baroque_port.ini; the rest is controls.ini
+signed char gSettingsTab = 0;
+
+// the rows of a tab, in order, Default Settings last
+int tabRows(int tab, int* out) {
+    int n = 0;
+    for (int l = 0; l < kLineCount; ++l)
+        if (kLines[l].tab == tab || kLines[l].tab == -1) out[n++] = l;
+    return n;
+}
+int rowOf(int tab, int line) {
+    int rows[kLineCount];
+    const int n = tabRows(tab, rows);
+    for (int i = 0; i < n; ++i) if (rows[i] == line) return i;
+    return -1;
+}
 
 int nearestIndex(const float* v, int n, float x) {
     int best = 0;
@@ -233,14 +265,20 @@ int getValue(int l) {
     switch (l) {
     case kWindowMode: return s.borderless ? 1 : 0;
     case kFrameRate: return static_cast<int>(s.fps);
+    case kResolution: return s.resolution;
     case kInterp: return s.interpolation ? 0 : 1;
     case kAspect: return nearestIndex(kAspects, 4, std::min(s.maxAspect, present::kAutoAspect));
     case kHud: return s.classicHud ? 1 : 0;
+    case kHudSmooth: return s.hudSmooth ? 0 : 1;
+    case kVoice: return audio::japaneseVoicesActive() ? 0 : 1;   // the voices playing (a missing language falls back)
     case kGrain: return s.filmGrain ? 0 : 1;
     case kBloom: return s.bloom ? 0 : 1;
-    case kVoice: return audio::japaneseVoicesActive() ? 0 : 1;   // the voices playing (a missing language falls back)
+    case kCrt: return s.crt;
+    case kCrtSignal: return s.crtSignal;
+    case kCrtCurve: return s.crtCurve ? 0 : 1;
     case kMouseCam: return c.freeCamera;
     case kMouseSpeed: return nearestIndex(kSpeedScale, 11, c.mouseSensX / kSensX);
+    case kStickSpeed: return nearestIndex(kSpeedScale, 11, c.stickSpeed);
     case kInvertX: return c.mouseInvertX ? 1 : 0;
     case kInvertY: return c.mouseInvertY ? 1 : 0;
     case kAimAssist: return static_cast<int>(aimAssistLevel());
@@ -256,18 +294,24 @@ void setValue(int l, int v) {
     switch (l) {
     case kWindowMode: s.borderless = v != 0; present::applyPortDisplay(); break;
     case kFrameRate: s.fps = static_cast<present::FpsCap>(v); present::applyPortDisplay(); break;
+    case kResolution: s.resolution = v; break;
     case kInterp: s.interpolation = v == 0; break;
     case kAspect: s.maxAspect = kAspects[v]; break;
     case kHud: s.classicHud = v != 0; break;
-    case kGrain: s.filmGrain = v == 0; break;
-    case kBloom: s.bloom = v == 0; break;
+    case kHudSmooth: s.hudSmooth = v == 0; textures().setSmooth(s.hudSmooth); break;
     case kVoice:
         s.englishVoice = v != 0;
         audio::setEnglishVoiceArchive(s.englishVoice);   // PORT (voice language): applied live
         audio::reloadSoundArchive();
         break;
+    case kGrain: s.filmGrain = v == 0; break;
+    case kBloom: s.bloom = v == 0; break;
+    case kCrt: s.crt = v; break;
+    case kCrtSignal: s.crtSignal = v; break;
+    case kCrtCurve: s.crtCurve = v == 0; break;
     case kMouseCam: c.freeCamera = v; platform::setControls(c); break;
     case kMouseSpeed: c.mouseSensX = kSensX * kSpeedScale[v]; c.mouseSensY = kSensY * kSpeedScale[v]; platform::setControls(c); break;
+    case kStickSpeed: c.stickSpeed = kSpeedScale[v]; platform::setControls(c); break;
     case kInvertX: c.mouseInvertX = v != 0; platform::setControls(c); break;
     case kInvertY: c.mouseInvertY = v != 0; platform::setControls(c); break;
     case kAimAssist: setAimAssistLevel(static_cast<AimAssistLevel>(v), false); break;
@@ -277,7 +321,7 @@ void setValue(int l, int v) {
     }
 }
 void saveLine(int l) {
-    if (isDisplayLine(l)) present::savePortSettings();
+    if (isPortLine(l)) present::savePortSettings();
     else platform::saveControls(platform::controls());
 }
 
@@ -288,30 +332,36 @@ public:
     void open() override {
         openBase("PC SETTINGS");
         selected_ = -1;
-        if (!selectable(gSettingsCursor)) gSettingsCursor = 1;
         top_ = 0;
-        scrollTo(gSettingsCursor, kLineCount, !selectable(gSettingsCursor - 1) || gSettingsCursor == 1);
-        for (int i = 0; i < 9; ++i) {   // the BGM VOLUME bar of GAME CONFIG (FUN_0015dcd0), placed per frame
-            const float* p = kConfigBarPos[i];
-            const float* uv = kConfigBarUv[i];
-            bar_[i] = sprites().create(p[0] - 16.0f, 0.0f, 1.0f, p[2], p[3], uv[0], uv[1], uv[2], uv[3], 0x2e, 1);
+        if (gSettingsTab < 0 || gSettingsTab >= kTabCount) gSettingsTab = 0;
+        if (gSettingsCursor < 0 || gSettingsCursor >= kLineCount || rowOf(gSettingsTab, gSettingsCursor) < 0)
+            gSettingsCursor = static_cast<signed char>(firstRow());
+        for (int b = 0; b < 2; ++b) {   // the BGM VOLUME bar of GAME CONFIG (FUN_0015dcd0), placed per frame; one per slider
+            for (int i = 0; i < 9; ++i) {
+                const float* p = kConfigBarPos[i];
+                const float* uv = kConfigBarUv[i];
+                bar_[b][i] = sprites().create(p[0] - 16.0f, 0.0f, 1.0f, p[2], p[3], uv[0], uv[1], uv[2], uv[3], 0x2e, 1);
+            }
+            knob_[b] = sprites().create(kConfigBarPos[0][0] - 16.0f, 0.0f, 2.0f, 6.0f, 15.0f, 115.0f, 0.0f, 121.0f, 15.0f, 0x30, 1);
         }
-        knob_ = sprites().create(kConfigBarPos[0][0] - 16.0f, 0.0f, 2.0f, 6.0f, 15.0f, 115.0f, 0.0f, 121.0f, 15.0f, 0x30, 1);
         pageArrow_ = sprites().create(296.0f, 0.0f, 1.0f, 10.0f, 13.0f, 105.0f, 0.0f, 115.0f, 13.0f, 0x30, 1);
         selLeft_ = sprites().create(kValueX, 0.0f, 1.0f, 10.0f, 13.0f, kUvLeft[0], kUvLeft[1], kUvLeft[2], kUvLeft[3], kTexArrows, 1);
         selRight_ = sprites().create(kValueX, 0.0f, 1.0f, 10.0f, 13.0f, kUvRight[0], kUvRight[1], kUvRight[2], kUvRight[3], kTexArrows, 1);
-        for (int h = 0; h < 2; ++h)
-            if (gradientTextureId() != -1)
-                underline_[h] = sprites().create(0.0f, 0.0f, 0.5f, 220.0f, 2.0f, 0.0f, 0.0f, 32.0f, 1.0f, gradientTextureId(), 1);
+        if (gradientTextureId() != -1)
+            tabLine_ = sprites().create(0.0f, 0.0f, 0.5f, 220.0f, 2.0f, 0.0f, 0.0f, 32.0f, 1.0f, gradientTextureId(), 1);
+        // the L1 / R1 glyphs either side of the tab bar (keycaps Q / E with keyboard / mouse, game/ui/key_prompt.*)
+        tabIcon_[0] = buttonIcon(kTabIconX[0], kTop + 1.0f, 6.0f, 18.0f, 15.0f, platform::PAD_L1, 1);
+        tabIcon_[1] = buttonIcon(kTabIconX[1], kTop + 1.0f, 6.0f, 18.0f, 15.0f, platform::PAD_R1, 1);
     }
     void close() override {
         closeBase();
-        for (Sprite*& s : bar_) sprites().destroyRef(s);
-        sprites().destroyRef(knob_);
+        for (auto& row : bar_) for (Sprite*& s : row) sprites().destroyRef(s);
+        for (Sprite*& s : knob_) sprites().destroyRef(s);
         sprites().destroyRef(pageArrow_);
         sprites().destroyRef(selLeft_);
         sprites().destroyRef(selRight_);
-        for (Sprite*& s : underline_) sprites().destroyRef(s);
+        sprites().destroyRef(tabLine_);
+        for (Sprite*& s : tabIcon_) sprites().destroyRef(s);
     }
     void update() override {
         if (isOpen == 0) return;
@@ -322,9 +372,12 @@ public:
     void input() override {
         if (!ready()) { pending_ = -1; return; }
         const PadPort& p = pad().port[0];
-        if (pending_ >= 1000 && (p.pressed & 0x40) != 0 && !messageBox().isOpen()) clickValue(pending_);
+        if (pending_ >= 3000 && (p.pressed & 0x40) != 0 && !messageBox().isOpen()) switchTab(pending_ - 3000);
+        else if (pending_ >= 1000 && (p.pressed & 0x40) != 0 && !messageBox().isOpen()) clickValue(pending_);
         else if (p.pressed & 0x20) { if (selected_ != -1) cancel(); else leave(); }
         else if (p.pressed & 0x40) confirm();
+        else if (p.pressed & 0x4) stepTab(-1);   // L1
+        else if (p.pressed & 0x8) stepTab(+1);   // R1
         else if (p.repeat & (0x4000 | 0x20000)) cursorStep(+1);
         else if (p.repeat & (0x1000 | 0x10000)) cursorStep(-1);
         else if (p.repeat & (0x8000 | 0x40000)) adjust(-1);
@@ -332,25 +385,15 @@ public:
         pending_ = -1;
     }
     // Mouse: hover on a row = cursor step onto it (help + SE 6) while nothing is edited; a click on a value / selector
-    // arrow / bar position sets it and saves (one click); a click on a label is Cross (GAME CONFIG semantics).
+    // arrow / bar position sets it and saves (one click); a click on a label is Cross (GAME CONFIG semantics); a click
+    // on a tab opens it.
     void mouseInput() override {
         if (!ready() || messageBox().isOpen()) return;
-        if (selected_ == -1) {
-            int l = edgeHoverScroll(kLineCount);
-            if (l >= 0) {
-                const int in = l == top_ ? 1 : -1;   // nearest selectable row, moving inward from the edge
-                while (visible(l) && !selectable(l)) l += in;
-                if (visible(l) && l != gSettingsCursor) {
-                    gSettingsCursor = static_cast<signed char>(l);
-                    setHelp();
-                    sound().playSe(1.0f, 6);
-                }
-            }
-        }
         const int h = mouse::hovered(this);
-        if (h < 0 || (h >= 900 && h < 1000)) return;
-        const int line = h < 100 ? h : (h >= 2000 ? static_cast<int>(kMouseSpeed) : (h - 1000) / 8);
-        if (selected_ == -1 && line != gSettingsCursor && selectable(line)) {
+        if (h < 0) return;
+        if (h >= 3000) { pending_ = h; return; }
+        const int line = h < 100 ? h : (h >= 2000 ? (h - 2000) / 16 : (h - 1000) / 8);
+        if (selected_ == -1 && line != gSettingsCursor && rowOf(gSettingsTab, line) >= 0 && lineEnabled(line)) {
             gSettingsCursor = static_cast<signed char>(line);
             setHelp();
             sound().playSe(1.0f, 6);
@@ -359,9 +402,17 @@ public:
     }
     void mouseItems() override {
         if (isOpen == 0 || titleSettled == 0 || messageBox().isOpen()) return;
-        for (int l = top_; l < top_ + kVisible && l < kLineCount; ++l) {
-            if (!selectable(l)) continue;
-            const float y = lineY(l);
+        if (selected_ == -1) {
+            for (int t = 0; t < kTabCount; ++t) mouse::item(this, 3000 + t, tabX_[t] - 4.0f, kTop - 4.0f, tabW_[t] + 8.0f, 26.0f);
+            mouse::item(this, 990, kTabIconX[0] - 4.0f, kTop - 4.0f, 26.0f, 26.0f, platform::PAD_L1);
+            mouse::item(this, 991, kTabIconX[1] - 4.0f, kTop - 4.0f, 26.0f, 26.0f, platform::PAD_R1);
+        }
+        int rows[kLineCount];
+        const int n = tabRows(gSettingsTab, rows);
+        for (int i = 0; i < n; ++i) {
+            const int l = rows[i];
+            const float y = rowY(i);
+            if (!lineEnabled(l)) continue;
             mouse::row(this, l, kLabelX - 8.0f, 476.0f, y, kPitch);
             if (selected_ != -1 && selected_ != l) continue;
             const LineDef& d = kLines[l];
@@ -372,10 +423,9 @@ public:
                 mouse::row(this, 1000 + l * 8 + 1, selRightX_ - 4.0f, selRightX_ + 16.0f, y, kPitch);
             } else if (d.kind == kSlider) {
                 const float x0 = kConfigBarPos[0][0] - 16.0f;
-                for (int v = 0; v < 11; ++v) mouse::row(this, 2000 + v, x0 + 16.0f * static_cast<float>(v), x0 + 16.0f * static_cast<float>(v + 1), y, kPitch);
+                for (int v = 0; v < 11; ++v) mouse::row(this, 2000 + l * 16 + v, x0 + 16.0f * static_cast<float>(v), x0 + 16.0f * static_cast<float>(v + 1), y, kPitch);
             }
         }
-        scrollMarkItems(kLineCount);
         if (selected_ != -1 && kLines[selected_].kind != kAction) mouse::wheelHorizontal();
         else mouse::wheelOff();
     }
@@ -383,19 +433,31 @@ public:
     MenuPage* nextPage() override;
 
 private:
+    static constexpr float kTabIconX[2] = {26.0f, 466.0f};
+    static float rowY(int row) { return kTop + kPitch * static_cast<float>(row + 1); }   // row 0 of the list under the tab bar
+    int firstRow() const { int rows[kLineCount]; tabRows(gSettingsTab, rows); return rows[0]; }
     void setHelp() { setHelpText(lineHelp(gSettingsCursor)); }
+    void switchTab(int t) {
+        if (selected_ != -1 || messageBox().isOpen() || t < 0 || t >= kTabCount || t == gSettingsTab) return;
+        gSettingsTab = static_cast<signed char>(t);
+        gSettingsCursor = static_cast<signed char>(firstRow());
+        setHelp();
+        sound().playSe(1.0f, 8);   // the page-change sound
+    }
+    void stepTab(int dir) { switchTab((gSettingsTab + dir + kTabCount) % kTabCount); }
     void cursorStep(int dir) {
         if (selected_ != -1 || messageBox().isOpen()) return;
-        int l = gSettingsCursor;
+        int rows[kLineCount];
+        const int n = tabRows(gSettingsTab, rows);
+        int r = rowOf(gSettingsTab, gSettingsCursor);
         const bool wheel = mouse::lastPressFromWheel();   // PORT: the wheel stops at the ends instead of wrapping
-        do {
-            l += dir;
-            if (wheel && (l >= kLineCount || l < 0)) return;
-            if (l >= kLineCount) l = 0;
-            if (l < 0) l = kLineCount - 1;
-        } while (!selectable(l));
-        gSettingsCursor = static_cast<signed char>(l);
-        scrollTo(l, kLineCount, !selectable(l - 1) || l == 1);
+        for (int tries = 0; tries < n; ++tries) {
+            r += dir;
+            if (wheel && (r < 0 || r >= n)) return;
+            r = (r + n) % n;
+            if (lineEnabled(rows[r])) break;
+        }
+        gSettingsCursor = static_cast<signed char>(rows[r]);
         setHelp();
         sound().playSe(1.0f, 6);
     }
@@ -403,9 +465,11 @@ private:
     void restore() {
         present::portSettings() = bakPort_;
         present::applyPortDisplay();
+        textures().setSmooth(bakPort_.hudSmooth);
         platform::Controls c = platform::controls();
         c.freeCamera = bakCtl_.freeCamera; c.mouseSensX = bakCtl_.mouseSensX; c.mouseSensY = bakCtl_.mouseSensY;
         c.mouseInvertX = bakCtl_.mouseInvertX; c.mouseInvertY = bakCtl_.mouseInvertY;
+        c.stickSpeed = bakCtl_.stickSpeed;
         c.padPrompts = bakCtl_.padPrompts;
         platform::setControls(c);
         setAimAssistLevel(bakAim_, false);
@@ -416,6 +480,7 @@ private:
         if (messageBox().isOpen()) return;
         const int l = gSettingsCursor;
         if (selected_ == -1) {
+            if (!lineEnabled(l)) { sound().playSe(1.0f, 2); return; }
             const Kind k = kLines[l].kind;
             if (k == kPage) { selected_ = static_cast<signed char>(l); wantsNext_ = 1; sound().playSe(1.0f, 8); return; }
             if (k == kAction) { selected_ = static_cast<signed char>(l); messageBox().open(0x40, 999999); return; }
@@ -457,15 +522,15 @@ private:
     // value stays and the help line says what to do (SE 2, the menus' "cannot" sound)
     bool voiceMissing(int line, int v) {
         if (line != kVoice || audio::voicesAvailable(v != 0)) return false;
-        setHelpText(v != 0 ? "English voices need your Baroque (Europe) disc image.\nPut the .iso next to Baroque.exe and restart"
-                           : "Japanese voices need your Baroque (Japan) disc image.\nPut the .iso next to Baroque.exe and restart");
+        setHelpText(v != 0 ? "Needs the Baroque (Europe) .iso next to the exe"
+                           : "Needs the Baroque (Japan) .iso next to the exe");
         sound().playSe(1.0f, 2);
         return true;
     }
     // a click on a value: set + save in one step
     void clickValue(int item) {
         int line = 0, v = 0;
-        if (item >= 2000) { line = kMouseSpeed; v = item - 2000; }
+        if (item >= 2000) { line = (item - 2000) / 16; v = (item - 2000) % 16; }
         else {
             line = (item - 1000) / 8;
             v = (item - 1000) % 8;
@@ -475,6 +540,7 @@ private:
             }
         }
         if (selected_ != -1 && selected_ != line) return;
+        if (!lineEnabled(line)) return;
         gSettingsCursor = static_cast<signed char>(line);
         const bool changed = getValue(line) != v;
         if (changed && voiceMissing(line, v)) { selected_ = -1; return; }
@@ -493,11 +559,13 @@ private:
             present::portSettings() = present::PortSettings{};
             present::portSettings().windowAspect = windowAspect;
             present::applyPortDisplay();
+            textures().setSmooth(present::portSettings().hudSmooth);
             present::savePortSettings();
             const platform::Controls d = platform::defaultControls();
             platform::Controls cur = platform::controls();
             cur.freeCamera = d.freeCamera; cur.mouseSensX = d.mouseSensX; cur.mouseSensY = d.mouseSensY;
             cur.mouseInvertX = d.mouseInvertX; cur.mouseInvertY = d.mouseInvertY;
+            cur.stickSpeed = d.stickSpeed;
             cur.padPrompts = d.padPrompts;
             platform::setControls(cur);
             setAimAssistLevel(AimAssistLevel::Subtle, false);
@@ -511,9 +579,9 @@ private:
         }
     }
     void hideSprites() {
-        for (Sprite* s : bar_) if (s) s->color = 0;
-        for (Sprite* s : underline_) if (s) s->color = 0;
-        for (Sprite* s : {knob_, pageArrow_, selLeft_, selRight_, scrollUp_, scrollDown_}) if (s) s->color = 0;
+        for (auto& row : bar_) for (Sprite* s : row) if (s) s->color = 0;
+        for (Sprite* s : {knob_[0], knob_[1], pageArrow_, selLeft_, selRight_, scrollUp_, scrollDown_, tabLine_, tabIcon_[0], tabIcon_[1]})
+            if (s) s->color = 0;
     }
     // value list "A / B / C" at x 280, highlighted like GAME CONFIG's drawToggle
     void drawList(int l, float y) {
@@ -522,11 +590,12 @@ private:
         const bool active = selected_ == l;
         const uint32_t base = active ? kText : kDim;
         const int cur = getValue(l);
+        const bool off = !lineEnabled(l);
         t.x = kValueX; t.y = y; t.z = 0.9f;
         for (int c = 0; c < d.count; ++c) {
-            if (c != 0) { t.color = col(base, alpha_); t.draw("%s", kSlash); }
+            if (c != 0) { t.color = col(base, off ? alpha_ / 2 : alpha_); t.draw("%s", kSlash); }
             choiceX_[l][c] = t.x;
-            t.color = (c == cur) ? (active ? col(kRed, blink_) : col(kRed, alpha_)) : col(base, alpha_);
+            t.color = off ? col(kDim, alpha_ / 2) : (c == cur) ? (active ? col(kRed, blink_) : col(kRed, alpha_)) : col(base, alpha_);
             t.draw("%s", d.names[c]);
             choiceW_[l][c] = t.x - choiceX_[l][c];
         }
@@ -536,51 +605,69 @@ private:
         const bool active = selected_ == l;
         const int cur = getValue(l);
         t.x = kValueX + 18.0f; t.y = y; t.z = 0.9f;
-        t.color = active ? col(kRed, blink_) : col(kRed, alpha_);
+        const bool off = !lineEnabled(l);
+        t.color = off ? col(kDim, alpha_ / 2) : active ? col(kRed, blink_) : col(kRed, alpha_);
         t.draw("%s", kLines[l].names[cur]);
         selRightX_ = t.x + 8.0f;
         const uint32_t on = active ? col(0x7f7f7f, alpha_) : col(kDim, alpha_);
-        if (selLeft_) { selLeft_->cx = kValueX + 5.0f; selLeft_->cy = y + 2.0f + 6.5f; selLeft_->color = cur > 0 ? on : col(kDim, alpha_ / 2); }
+        if (selLeft_) { selLeft_->cx = kValueX + 5.0f; selLeft_->cy = y + 2.0f + 6.5f; selLeft_->color = cur > 0 && !off ? on : col(kDim, alpha_ / 2); }
         if (selRight_) {
             selRight_->cx = selRightX_ + 5.0f; selRight_->cy = y + 2.0f + 6.5f;
-            selRight_->color = cur + 1 < kLines[l].count ? on : col(kDim, alpha_ / 2);
+            selRight_->color = cur + 1 < kLines[l].count && !off ? on : col(kDim, alpha_ / 2);
         }
     }
     void drawSlider(int l, float y) {
+        const int b = l == kStickSpeed ? 1 : 0;
+        const unsigned a = lineEnabled(l) ? alpha_ : alpha_ / 3;
         for (int i = 0; i < 9; ++i) {
-            if (!bar_[i]) continue;
-            bar_[i]->cy = y + 6.0f + kConfigBarPos[i][3] * 0.5f;
-            bar_[i]->color = col(0x7f7f7f, alpha_);
+            if (!bar_[b][i]) continue;
+            bar_[b][i]->cy = y + 6.0f + kConfigBarPos[i][3] * 0.5f;
+            bar_[b][i]->color = col(0x7f7f7f, a);
         }
-        if (knob_) {   // FUN_0015e9d0: vol * 0.1 * 160 + bar x - 16 + 8
-            knob_->cx = static_cast<float>(getValue(l)) * 0.1f * 160.0f + kConfigBarPos[0][0] + -16.0f + 8.0f;
-            knob_->cy = y + 3.0f + 7.5f;
+        if (Sprite* knob = knob_[b]) {   // FUN_0015e9d0: vol * 0.1 * 160 + bar x - 16 + 8
+            knob->cx = static_cast<float>(getValue(l)) * 0.1f * 160.0f + kConfigBarPos[0][0] + -16.0f + 8.0f;
+            knob->cy = y + 3.0f + 7.5f;
             const uint32_t base = selected_ == l ? kText : kDim;
-            knob_->color = selected_ == l ? col(base, blink_) : col(base, alpha_);
+            knob->color = selected_ == l ? col(base, blink_) : col(base, a);
         }
+    }
+    // the tab bar on row 0: the four names spread between the L1 / R1 glyphs, the open one red and underlined
+    void drawTabs() {
+        TextRenderer& t = text();
+        const float x0 = kTabIconX[0] + 26.0f, x1 = kTabIconX[1] - 8.0f;
+        float total = 0.0f;
+        for (int i = 0; i < kTabCount; ++i) { tabW_[i] = t.measure("%s", kTabNames[i]); total += tabW_[i]; }
+        const float gap = std::max(8.0f, (x1 - x0 - total) / static_cast<float>(kTabCount - 1));
+        float x = x0;
+        for (int i = 0; i < kTabCount; ++i) {
+            tabX_[i] = x;
+            t.x = x; t.y = kTop; t.z = 0.9f;
+            t.color = i == gSettingsTab ? col(kRed, alpha_) : col(0x7f7f7f, alpha_);
+            t.draw("%s", kTabNames[i]);
+            x += tabW_[i] + gap;
+        }
+        if (tabLine_) {
+            tabLine_->hw = tabW_[gSettingsTab] * 0.5f + 2.0f;
+            tabLine_->cx = tabX_[gSettingsTab] + tabW_[gSettingsTab] * 0.5f;
+            tabLine_->cy = kTop + 22.0f;
+            tabLine_->color = col(0x7f7f7f, alpha_);
+        }
+        for (Sprite* s : tabIcon_) if (s) s->color = col(0x7f7f7f, alpha_);
     }
     void draw() {
         animate();
         hideSprites();
         textBegin();
         TextRenderer& t = text();
-        int header = 0;
-        for (int l = 0; l < kLineCount; ++l) {
+        drawTabs();
+        int rows[kLineCount];
+        const int n = tabRows(gSettingsTab, rows);
+        for (int i = 0; i < n; ++i) {
+            const int l = rows[i];
             const LineDef& d = kLines[l];
-            if (d.kind == kHead) {
-                Sprite* u = underline_[header++];
-                if (!visible(l)) continue;
-                const float y = lineY(l);
-                t.x = kLabelX - 8.0f; t.y = y; t.z = 0.9f;
-                t.color = col(0x7f7f7f, alpha_);
-                t.draw("%s", d.label);
-                if (u) { u->cx = kLabelX - 8.0f + u->hw; u->cy = y + 22.0f; u->color = col(0x7f7f7f, alpha_); }
-                continue;
-            }
-            if (!visible(l)) continue;
-            const float y = lineY(l);
+            const float y = rowY(i);
             t.x = kLabelX; t.y = y; t.z = 0.9f;
-            t.color = (gSettingsCursor == l) ? col(kRed, alpha_) : col(kText, alpha_);
+            t.color = !lineEnabled(l) ? col(kDim, alpha_) : (gSettingsCursor == l) ? col(kRed, alpha_) : col(kText, alpha_);
             t.draw("%s", lineLabel(l));
             switch (d.kind) {
             case kList: drawList(l, y); break;
@@ -592,18 +679,20 @@ private:
             default: break;
             }
         }
-        drawScrollMarks(kLineCount);
         if (!helpBar().isSet(0) && alpha_ >= 0x40) setHelp();
         textEnd();
     }
     signed char selected_ = -1;
     int pending_ = -1;
-    Sprite* bar_[9] = {};
-    Sprite* knob_ = nullptr;
+    Sprite* bar_[2][9] = {};      // [0] MOUSE SPEED, [1] STICK SPEED
+    Sprite* knob_[2] = {};
     Sprite* pageArrow_ = nullptr;
     Sprite* selLeft_ = nullptr;
     Sprite* selRight_ = nullptr;
-    Sprite* underline_[2] = {};
+    Sprite* tabLine_ = nullptr;
+    Sprite* tabIcon_[2] = {};
+    float tabX_[kTabCount] = {};
+    float tabW_[kTabCount] = {};
     float choiceX_[kLineCount][5] = {};
     float choiceW_[kLineCount][5] = {};
     float selRightX_ = kValueX + 80.0f;
@@ -664,6 +753,37 @@ const char* bindLabel(PadInput in) {
     }
     const char* a = actionName(1u << static_cast<int>(in));
     return a != nullptr ? a : platform::padInputName(in);
+}
+// PORT: what the row does, for the help bar (one line: the original's help box fits a single line of text) (the game itself never explains e.g. throwing). Face / shoulder buttons by
+// their current KEY ASSIGN action (slots of 0x4e65c0, see options.hpp), so a remap there follows.
+const char* bindHelp(PadInput in) {
+    if (in < platform::kButtonInputs && in != platform::IN_SELECT && in != platform::IN_START && in != platform::IN_L3 &&
+        in != platform::IN_R3 && (in < platform::IN_UP || in > platform::IN_LEFT)) {
+        const uint32_t m = 1u << static_cast<int>(in);
+        const ButtonConfig& b = buttons();
+        if (m == b.slot[5]) return "Hold to aim the slot item, release to throw it";
+        if (m == b.slot[4] || m == b.slot[6]) return "Picks the item that Throw Item throws";
+        if (m == b.slot[7]) return "Hold to lock on to the nearest enemy and face it";
+        if (m == b.slot[2]) return "Attack (press again: combo, hold: charge)";
+        if (m == b.slot[1]) return "Special Attack (a kick when bare-handed)";
+        if (m == b.slot[3]) return "Item screen: use, equip, throw, place, give";
+        if (m == b.slot[0]) return "Examine / conversation camera / back / cancel";
+        return nullptr;
+    }
+    switch (in) {
+    case platform::IN_R3: return "Puts the camera behind the character";
+    case platform::IN_SELECT: return "Floor map (press again: corner map, then off)";
+    case platform::IN_START: return "Pause, skip an event, PRESS START";
+    case platform::IN_L3: return "Not used by the game";
+    case platform::IN_WALK: return "Hold to walk instead of running";
+    case platform::IN_LS_UP: case platform::IN_LS_DOWN: case platform::IN_LS_LEFT: case platform::IN_LS_RIGHT:
+        return "Moves the character (the left stick)";
+    case platform::IN_RS_UP: case platform::IN_RS_DOWN: case platform::IN_RS_LEFT: case platform::IN_RS_RIGHT:
+        return "Turns the camera (the right stick)";
+    case platform::IN_UP: case platform::IN_DOWN: case platform::IN_LEFT: case platform::IN_RIGHT:
+        return "Menu cursor; in game a slow step (keeps facing)";
+    default: return nullptr;
+    }
 }
 std::string prettyKey(int key) {
     std::string n = platform::keyName(key);
@@ -750,6 +870,7 @@ private:
     void setHelp() {
         if (capture_ != 0) setHelpText("Press a key or button  (Esc: cancel / Del: clear)");
         else if (gBindCursor == kBindRows) setHelpText(str(0x42));
+        else if (const char* h = bindHelp(kBindOrder[gBindCursor])) setHelpText(h);   // PORT: what the row does
         else setHelpText("Choose the key or mouse button to use");
     }
     void step(int dir) {

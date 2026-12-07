@@ -12,6 +12,7 @@
 #include "game/event/event_services.hpp"
 #include "game/free_camera.hpp"
 #include "game/objects/objects.hpp"
+#include "platform/controls.hpp"
 #include "platform/platform.hpp"
 
 #include <cmath>
@@ -360,7 +361,8 @@ void gunAimEnsureHooks() { ensureChained(); }
 
 bool gunAimActive() {
     ensureChained();
-    if (!freeCameraActive() || !cameraRelativeAttacks()) return false;
+    // keyboard / mouse only: a gamepad shoots along the facing as on the PS2, also with the free camera
+    if (!freeCameraActive() || platform::lastInputGamepad() || !cameraRelativeAttacks()) return false;
     const PlayerControl* ctl = playerCtl();
     if (ctl == nullptr || ctl->camera == nullptr || (ctl->flags & 0x20u) != 0) return false;   // first person: original
     if (ctl->target != nullptr) return false;   // lock-on: the original faces the target (FUN_0013b0d0)

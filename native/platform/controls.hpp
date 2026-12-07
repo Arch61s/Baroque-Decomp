@@ -43,10 +43,12 @@ struct Controls {
     float walkMagnitude = 0.6f;       // libpad magnitude ((r-80)/48) of the keyboard stick while Walk is held, 0.05..0.85
     float mouseSensX = 0.15f;         // camera yaw degrees per mouse pixel (main.cpp mouse look)
     float mouseSensY = 0.12f;         // camera pitch degrees per mouse pixel
-    bool mouseInvertY = false;
-    bool mouseInvertX = false;        // PORT: reverse the mouse-look yaw
-    int freeCamera = 0;               // PORT free mouse camera (game/free_camera.hpp): 0 auto (keyboard / mouse was the
-                                      // last input device), 1 always, 2 never (original camera only)
+    bool mouseInvertY = false;        // PORT: reverse the free camera's pitch (mouse and right stick / camera keys)
+    bool mouseInvertX = false;        // PORT: reverse the free camera's yaw (mouse and right stick / camera keys)
+    int freeCamera = 0;               // PORT free camera (game/free_camera.hpp): 0 free with any device (the mouse and the
+                                      // right stick turn it), 1 keyboard / mouse only (a gamepad switches to the original
+                                      // PS2 camera, the 0.3.x "auto"), 2 never (original camera only)
+    float stickSpeed = 1.0f;          // PORT: right stick / camera keys turn speed of the free camera (x kStickYawDegPerSec)
     bool gamepadEnabled = true;
     int gamepadIndex = -1;            // -1 = first connected gamepad, else raylib gamepad 0..3
     float triggerThreshold = 0.3f;    // analog trigger travel (0..1) that counts as L2/R2 held
@@ -70,8 +72,18 @@ void inputHostFrame();
 // PORT: mouse-look scaling for main.cpp: window pixels -> camera degrees (sensitivity + invert from controls.ini).
 // yawDeg > 0 = turn the view right (mouse moved right), pitchDeg > 0 = look down (mouse moved toward the user).
 void mouseLookDegrees(float dxPixels, float dyPixels, float* yawDeg, float* pitchDeg);
+// PORT: right stick (gamepad) and camera keys (rstick_* bindings) -> free camera degrees for one presented frame of `dt`
+// seconds: radial dead zone, response curve, stickSpeed, the invert options; yaw > 0 turns the view right (stick right),
+// pitch > 0 looks down (stick pulled back). Returns false when nothing is deflected. Read live every presented frame
+// (main.cpp), not per 30 Hz tick, so the camera turns smoothly at any frame rate.
+bool cameraStickDegrees(float dt, float* yawDeg, float* pitchDeg);
+// The mapping itself for one stick (x right, y down, -1..1, raylib axis convention); exposed for the checks.
+void stickLookDegrees(float x, float y, float dt, const Controls& c, float* yawDeg, float* pitchDeg);
+constexpr float kStickDeadZone = 0.18f;        // radial, in raylib axis units (-1..1)
+constexpr float kStickYawDegPerSec = 160.0f;   // full deflection at stickSpeed 1
+constexpr float kStickPitchDegPerSec = 110.0f;
 // PORT: free mouse camera mode. inputHostFrame() tracks the last input device (gamepad button / stick vs keyboard key /
-// mouse motion or button); freeCameraEnabled() = controls.ini free_camera (auto: last device != gamepad) unless a test
+// mouse motion or button); freeCameraEnabled() = controls.ini free_camera (mouse: last device != gamepad) unless a test
 // override is set (setFreeCameraOverride: -1 none, 1 on, 2 off).
 bool lastInputGamepad();
 void setLastInputGamepad(bool gamepad);   // PORT (media captures): --input-device

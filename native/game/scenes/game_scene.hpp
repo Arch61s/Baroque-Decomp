@@ -24,6 +24,6 @@ GameProgress& gameProgress();                 // the progression fields of the G
 bool gameRender3D(int screenW, int screenH, float alpha);
 bool gameActive();                                  // Game scene between Init and Exit
 void gameWorldToggle(int on);                       // orig FUN_001b8430: "Toggle" switches child 1 (on) / child 0
-void gameMouseLook(float dxDeg, float dyDeg);       // port-only free mouse look (Camera::addMouseDelta)
+void gameMouseLook(float dxDeg, float dyDeg, bool mouse = true);   // port-only look: free camera; first person: mouse only
 
 }  // namespace baroque::game

@@ -93,9 +93,11 @@ struct Steer {
 Steer gSteer;
 
 bool portActive(const PlayerControl& ctl) {
-    // Free mouse camera only (keyboard / mouse play; it is never active in first person or with a gamepad), no lock-on
-    // target (the original faces it), no event / talk camera (the movement axes are the event camera's then).
-    return freeCameraActive() && (ctl.flags & 0x20u) == 0 && ctl.target == nullptr && !hooks::eventCameraActive();
+    // Free camera with keyboard / mouse only (a gamepad attacks along the facing, as on the PS2, also with the free
+    // camera; it is never active in first person), no lock-on target (the original faces it), no event / talk camera
+    // (the movement axes are the event camera's then).
+    return freeCameraActive() && !platform::lastInputGamepad() && (ctl.flags & 0x20u) == 0 && ctl.target == nullptr &&
+           !hooks::eventCameraActive();
 }
 
 bool flatUnit(Vec3f& v) {

@@ -33,7 +33,7 @@ void TextureRegistry::load(int id) {
     e.w = img.width; e.h = img.height; e.dynamic = false;
     if (!headless) {
         e.tex = LoadTextureFromImage(img);
-        SetTextureFilter(e.tex, TEXTURE_FILTER_BILINEAR);   // UNVERIFIED: GS filter mode of the UI sprites
+        SetTextureFilter(e.tex, smooth_ ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);   // PORT: hud_smooth (UNVERIFIED: GS filter mode; at the PS2 1:1 scale both look the same)
         SetTextureWrap(e.tex, TEXTURE_WRAP_CLAMP);          // GS CLAMP: no bleed across tile edges (title 2x2 BG)
     }
     UnloadImage(img);
@@ -60,7 +60,7 @@ int TextureRegistry::createDynamic(int w, int h) {
             Image img{};
             img.data = e.pixels.data(); img.width = w; img.height = h; img.mipmaps = 1; img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
             e.tex = LoadTextureFromImage(img);
-            SetTextureFilter(e.tex, TEXTURE_FILTER_BILINEAR);
+            SetTextureFilter(e.tex, smooth_ ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
         }
         return id;
     }
@@ -81,6 +81,12 @@ void TextureRegistry::dynamicUpload(int id) {
         tmp[i] = (p & 0x00ffffffu) | (a << 24);
     }
     UpdateTexture(e.tex, tmp.data());
+}
+void TextureRegistry::setSmooth(bool on) {
+    smooth_ = on;
+    if (headless) return;
+    for (Entry& e : entries_)
+        if (e.loaded && e.tex.id != 0) SetTextureFilter(e.tex, on ? TEXTURE_FILTER_BILINEAR : TEXTURE_FILTER_POINT);
 }
 int TextureRegistry::width(int id) const { return isLoaded(id) ? entries_[id].w : 0; }
 int TextureRegistry::height(int id) const { return isLoaded(id) ? entries_[id].h : 0; }

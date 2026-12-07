@@ -55,16 +55,22 @@ All optional, in **PC Settings** (title screen → Option, or in game: item scre
 
 - **Widescreen**: 16:9 and 21:9 (or the original 4:3), with the HUD at the screen edges or in its original place.
 - **Frame rate**: 60 / 120 / 144 / unlimited / VSync, with smooth in-between frames. The game itself still runs at its original 30 ticks per second.
-- **Keyboard and mouse**: a free mouse camera, rebindable keys and mouse buttons, and optional aim assist for mouse attacks.
+- **Free camera**: turn it with the mouse or a controller's right stick (not reversed by default; speed and reverse under *PC Settings*). The original PS2 camera is still there: *PC Settings > Camera > PS2*.
+- **Keyboard and mouse**: rebindable keys and mouse buttons, and optional aim assist for mouse attacks.
 - **Button prompts follow your input.** Use the keyboard and every on-screen button shows your key. Touch the controller and the original PS2 buttons come back right away, or pick Xbox buttons under *Button Prompts*.
 - **Film grain** can be switched off. It is on by default, as in the original.
 - **Bloom** can be switched off as well. On by default.
+- **CRT filter** (off by default): a simulated picture tube over the whole game. A home TV or a sharp studio monitor; RGB, S-Video or a real Composite signal (colour bleed, rainbow fringes and the moving dot crawl); 480i interlace, brightness-dependent scanlines, halation, convergence and optional curved glass.
+- **Crisp HUD**: the HUD and menus are drawn pixel for pixel by default (*HUD Smoothing* brings back the softened look), without the thin seam lines between art pieces.
 - **Sharp at any resolution**: the Outer World's distance blur and the film grain are drawn for your screen instead of the PS2's low-resolution buffers, with the same look and no glow bleeding around characters. Always on, nothing to set.
 - **Mouse menus**: hover and click in the menus.
+- **PC Settings** in four tabs (General, Effects, Camera, Controls): L1 / R1 (Q / E) or a click switches the tab.
 - **Window**: windowed or borderless fullscreen (Alt+Enter), pause and mute while the game is in the background.
 - **Saves** are files next to the game, not a memory card.
 
-A controller works just like on the PS2, including the original *Camera Setting* under Game Config (up/down and left/right reverse). The mouse camera turns itself off and the mouse cursor stays hidden while you play with a controller; move the mouse and it is back.
+A controller plays like on the PS2 (all buttons as on a DualShock 2, attacks along the character's facing), with the free camera on the right stick. Prefer the original controller camera? Set *PC Settings > Camera* to *Mouse* (free camera with the mouse only) or *PS2*; the original *Camera Setting* under Game Config (up/down and left/right reverse) applies to that camera. The mouse cursor stays hidden while you play with a controller; move the mouse and it is back.
+
+**Throwing items**: pick the item with L1 / R1 (Q / E or the mouse wheel; it shows in the item slot at the bottom right), then hold R2 (G) to aim (move to turn, the arc shows where it lands) and let go to throw. Circle (F) cancels.
 
 ## Building from source
 

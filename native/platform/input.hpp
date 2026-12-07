@@ -28,6 +28,9 @@ enum PadBits : uint32_t {
 PadSample pollInput();   // reads raylib keyboard / mouse / gamepad through the bindings; call once per logic tick
 void injectButtons(uint32_t mask, int polls);   // test hook: OR `mask` into the next `polls` pollInput() results
 void injectStick(int lx, int ly, int polls);   // test hook: left stick raw (0..255) for the next `polls` pollInput() results
+// PORT test hook: right stick raw (0..255) for the next `polls` pollInput() results; cameraStickDegrees() (the free
+// camera) reads the same value while it lasts, as if the gamepad's right stick were held
+void injectRightStick(int rx, int ry, int polls);
 // PORT: extra button source sampled inside every pollInput() (the mouse menu layer); its result is ORed in.
 void setPollHook(uint32_t (*hook)());
 }

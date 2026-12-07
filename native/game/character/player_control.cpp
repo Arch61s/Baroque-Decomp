@@ -168,6 +168,14 @@ MoveInputs moveInputs(const PlayerControl& ctl, Chr& chr) {
         freeCameraAxes(back, right);
         in.camFwd = {back[0], back[1], back[2]};
         in.camRight = {right[0], right[1], right[2]};
+    } else if (freeFirstPersonActive()) {   // PORT: smooth first person: move along the player's own facing
+        Vec3f b{-chr.xf.m.fwd[0], 0.0f, -chr.xf.m.fwd[2]};
+        const float l = std::sqrt(b[0] * b[0] + b[2] * b[2]);
+        if (l > 1e-4f) {
+            b = {b[0] / l, 0.0f, b[2] / l};
+            in.camFwd = b;
+            in.camRight = {b[2], 0.0f, -b[0]};
+        }
     }
     in.eventCamera = hooks::eventCameraActive();
     if (in.eventCamera) {

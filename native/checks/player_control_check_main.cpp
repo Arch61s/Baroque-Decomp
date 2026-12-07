@@ -22,6 +22,7 @@
 #include "game/character/player_control.hpp"
 #include "game/options.hpp"
 #include "game/pad.hpp"
+#include "platform/controls.hpp"
 #include "platform/platform.hpp"
 
 using namespace baroque;
@@ -311,6 +312,34 @@ int main() {
     options().camera = 0;
     g_prevHeld = 0;
     cam.yawDelta = 0.0f;
+
+    // 14. PORT: right stick -> free camera (platform::stickLookDegrees). Not reversed by default: stick right turns the
+    // view right (yaw > 0), stick up (raylib y < 0) looks up (pitch < 0); the dead zone and the invert options apply.
+    std::printf("-- free camera right stick\n");
+    {
+        platform::Controls c = platform::defaultControls();
+        float yaw = 0.0f, pitch = 0.0f;
+        platform::stickLookDegrees(1.0f, 0.0f, 1.0f, c, &yaw, &pitch);
+        std::printf("full right, 1 s: yaw %.2f pitch %.2f\n", yaw, pitch);
+        if (std::fabs(yaw - platform::kStickYawDegPerSec) > 1e-3f || pitch != 0.0f) fail("full right stick yaw");
+        platform::stickLookDegrees(0.0f, -1.0f, 1.0f, c, &yaw, &pitch);
+        if (std::fabs(pitch + platform::kStickPitchDegPerSec) > 1e-3f || yaw != 0.0f) fail("stick up should look up");
+        platform::stickLookDegrees(0.7f, -0.7f, 0.5f, c, &yaw, &pitch);
+        if (!(yaw > 0.0f && pitch < 0.0f)) fail("diagonal: yaw and pitch together");
+        platform::stickLookDegrees(0.12f, 0.1f, 1.0f, c, &yaw, &pitch);
+        if (yaw != 0.0f || pitch != 0.0f) fail("dead zone");
+        platform::stickLookDegrees(0.5f, 0.0f, 1.0f, c, &yaw, &pitch);
+        const float half = yaw;
+        if (!(half > 0.0f && half < 0.5f * platform::kStickYawDegPerSec)) fail("response curve below linear at half");
+        c.mouseInvertX = c.mouseInvertY = true;
+        platform::stickLookDegrees(1.0f, 1.0f, 1.0f, c, &yaw, &pitch);
+        if (!(yaw < 0.0f && pitch < 0.0f)) fail("invert options");
+        c = platform::defaultControls();
+        c.stickSpeed = 2.0f;
+        platform::stickLookDegrees(1.0f, 0.0f, 1.0f, c, &yaw, &pitch);
+        if (std::fabs(yaw - 2.0f * platform::kStickYawDegPerSec) > 1e-2f) fail("stick speed");
+        if (platform::defaultControls().freeCamera != 0) fail("free camera should be the default for every device");
+    }
 
     // 12. dead: no input
     std::printf("-- dead\n");

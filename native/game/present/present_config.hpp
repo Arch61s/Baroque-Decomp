@@ -17,8 +17,17 @@
 //   background_gamepad = off | on                         gamepad still drives the game while another window is active
 //   film_grain     = on | off                             the original's film grain pass (screen effect k,
 //                                                         FUN_0010fb90) drawn (on, the original) or skipped
+//   hud_smooth     = off | on                             PORT: HUD / menu art scaled smoothly (bilinear) or crisp
+//                                                         (nearest texel, the default)
 //   bloom          = on | off                             the original's bloom pass (screen effect i, FUN_0010e0c0)
 //                                                         drawn (on, the original) or skipped
+//   resolution     = native | 75 | 50 | 480p              PORT: resolution the 3-D world is drawn at, stretched to the
+//                                                         window (HUD and menus stay at the window resolution);
+//                                                         for weak GPUs
+//   crt            = off | tv | monitor                   PORT: CRT picture-tube filter over the whole presented
+//                                                         frame (game/post/crt_filter.hpp); off = the plain picture
+//   crt_signal     = rgb | svideo | composite             PORT: the video signal the CRT filter simulates
+//   crt_curve      = on | off                             PORT: curved glass of the CRT filter
 // The PC SETTINGS page (game/ui/page_pc_settings.cpp) edits these live and saves them with savePortSettings().
 #include <filesystem>
 #include <string>
@@ -39,6 +48,11 @@ struct PortSettings {
     bool seeThroughSilhouette = false;   // PORT: see_through = object | silhouette
     bool filmGrain = true;               // PORT: film_grain = on | off (the game logic still runs the effect)
     bool bloom = true;                   // PORT: bloom = on | off (the game logic still runs the effect)
+    bool hudSmooth = false;              // PORT: hud_smooth = on | off (UI textures bilinear / nearest texel)
+    int resolution = 0;                  // PORT: resolution = native (0) | 75 (1) | 50 (2) | 480p (3)
+    int crt = 0;                         // PORT: crt = off (0) | tv (1) | monitor (2)
+    int crtSignal = 1;                   // PORT: crt_signal = rgb (0) | svideo (1) | composite (2)
+    bool crtCurve = true;                // PORT: crt_curve = on | off
 };
 // max_aspect = auto: no practical cap (the presented area follows the window up to 32:9)
 constexpr float kAutoAspect = 32.0f / 9.0f;

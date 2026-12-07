@@ -43,17 +43,19 @@ FILES WRITTEN NEXT TO Baroque.exe
    baroque.log         log of the last run (baroque.old.log = the run before). Please attach it to bug reports.
 
 
-CONTROLS (keyboard + mouse; a gamepad works too)
+CONTROLS (keyboard + mouse; a gamepad works too: PS2 layout, right stick = camera)
 ------------------------------------------------
   WASD move (hold Left Ctrl = walk)        Mouse = camera (F1 frees the mouse cursor)
   Left click / C = Attack                  Right click / Space = Special attack (Space also confirms menus)
   F = back / conversation zoom             Tab = item screen
-  Q / E or mouse wheel = item slot         G = throw (hold to aim)
+  Q / E or mouse wheel = item slot         G = throw the item in the slot (hold = aim, release = throw)
   Left Shift = lock-on                     R / middle click = camera reset
   M = map                                  Enter = pause / skip / start, Esc = back (menus) or pause
   Menus: hover + click with the mouse, or arrows + Space / F.
   Hold START (Enter / Esc) or hold the left mouse button to skip a cutscene.
-PC settings: in game Tab -> M (GAME CONFIG), or the Option menu on the title screen.
+  Gamepad: L1 / R1 = item slot, hold R2 = aim a throw, release = throw, Circle = cancel.
+PC settings: in game Tab -> M (GAME CONFIG), or the Option menu on the title screen. PC Settings > Camera: Free
+(mouse and right stick), Mouse (a gamepad uses the original PS2 camera) or PS2 (the original camera).
 
 
 TROUBLESHOOTING
