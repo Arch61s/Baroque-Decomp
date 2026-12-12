@@ -25,3 +25,9 @@ target_compile_definitions(Baroque-Native PRIVATE BAROQUE_ASSET_ROOT="${CMAKE_CU
 if(MSVC)
   target_compile_options(Baroque-Native PRIVATE /W4 /O2 /utf-8)
 endif()
+
+# PORT (Linux): MSVC CRT shims
+if(NOT WIN32)
+  target_sources(Baroque-Native PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/msvc_compat.cpp")
+  target_compile_options(Baroque-Native PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/msvc_compat.hpp")
+endif()
