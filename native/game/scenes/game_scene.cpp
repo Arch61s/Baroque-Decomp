@@ -109,7 +109,6 @@ struct GameRuntime {
     EngineProjection proj;
     std::unique_ptr<Camera> cam;             // camera task (*0x4e7b18)
     float camPrev[4][4] = {};
-    float fpHeadOffset[3] = {0.0f, 0.0f, 0.0f};   // PORT: first person: Head joint - player position (tick)
     alchemy::SceneRenderer renderer;
     bool rendererReady = false;
     float fogNear = 755.0f, fogFar = 1500.0f;   // FUN_0011b810: fog attr +0x10 / +0x14
@@ -612,20 +611,17 @@ struct CameraTask : Task {
         }
         r.camWorld.controlFlags = r.ctl.flags;
         r.camWorld.controlRotLock = int32_t(r.ctl.lock);
-        // first person: FUN_0013e340 puts the eye 10 above the world y of the player's "Head" joint (string 0x44b2b0).
-        // PORT: never fed before, so the eye sat at the preset height (120, inside the face) and showed its back faces.
-        // UNVERIFIED: the original's extra gate (player +0x18 in {0, 2}, model reset count 0) is taken as "joint found".
+        // first person: FUN_0013e340 (0x13edc8..0x13eee4) puts the eye 10 above the world y of the player's "Head" joint
+        // (string 0x44b2b0) only while the player (type +0x18 0 or 2) has HP 0 (*(*(*(+0x2c)+8)+0xc)+4 = status block
+        // +4): the death view. Alive, the eye is the camera's own (target + the preset offset) and does not follow the
+        // animation. The player model is pushed behind that eye when drawn (chrDrawAt fpPitch, FUN_001075a0).
         r.camWorld.fpHeadValid = false;
         if ((r.ctl.flags & 0x20u) != 0) {
-            if (Chr* p = characters().player()) {
+            if (Chr* p = characters().player(); p != nullptr && p->status.block.hp == 0) {
                 Vec3 head{};
                 if (linkJointPos(*p, "Head", head)) {
                     r.camWorld.fpHeadValid = true;
                     r.camWorld.fpHeadY = head.y;
-                    // PORT: the head joint relative to the player's position, for the presented first-person eye
-                    r.fpHeadOffset[0] = head.x - p->xf.m.pos[0];
-                    r.fpHeadOffset[1] = head.y - p->xf.m.pos[1];
-                    r.fpHeadOffset[2] = head.z - p->xf.m.pos[2];
                 }
             }
         }
@@ -1820,36 +1816,19 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
     Vec3f plPos{};
     const bool havePlayer = P.playerPos(alpha, &plPos);
     if (havePlayer && !evCam && freeCamera().fpActive) {
-        // PORT: smooth first person. Everything here is presentation, computed every frame and independent of the
-        // character's animated head: the eye at a fixed eye height (the Head joint height + 10 of FUN_0013e340,
-        // measured while standing), leaned forward with running speed so the leaning head stays out of view, our own
-        // step bob and idle breathing, looking along the player's facing (or easing toward the lock-on target).
+        // PORT: smooth first person. The eye is the original camera's (FUN_0013e340, interpolated between ticks); the
+        // view eases along the player's facing (or toward the lock-on target) every presented frame.
         if (const Chr* pl = characters().player()) {
             FreeCamera& fc = freeCamera();
             const float dt = std::clamp(GetFrameTime(), 0.0f, 0.1f);
-            const float headY = r.camWorld.fpHeadValid ? r.fpHeadOffset[1] : r.cam->tun.height;
             float fx = pl->xf.m.fwd[0], fz = pl->xf.m.fwd[2];
             const float fl = std::sqrt(fx * fx + fz * fz);
             if (fl > 1e-4f) { fx /= fl; fz /= fl; } else { fx = 0.0f; fz = 1.0f; }
             const float playerYaw = std::atan2(fx, fz);
             if (!fc.fpEyeInit) {
-                fc.fpHead[1] = headY;
-                for (int k = 0; k < 3; ++k) fc.fpPrevPos[k] = plPos[k];
-                fc.fpSpeed = 0.0f;
                 fc.fpLookYaw = playerYaw;
                 fc.fpEyeInit = true;
             }
-            // speed from the distance actually covered (eased)
-            const float mdx = plPos[0] - fc.fpPrevPos[0], mdz = plPos[2] - fc.fpPrevPos[2];
-            float moved = std::sqrt(mdx * mdx + mdz * mdz);
-            if (moved > 60.0f) moved = 0.0f;   // a warp / floor change, not a step
-            for (int k = 0; k < 3; ++k) fc.fpPrevPos[k] = plPos[k];
-            const float inst = dt > 0.0f ? moved / dt : 0.0f;
-            fc.fpSpeed += (inst - fc.fpSpeed) * (1.0f - std::exp(-dt / 0.15f));
-            const float run = std::clamp(fc.fpSpeed / 360.0f, 0.0f, 1.0f);
-            const float idle = 1.0f - std::clamp(fc.fpSpeed / 40.0f, 0.0f, 1.0f);
-            // the eye height follows the standing head height only, slowly (attacks, ducks and runs do not move it)
-            if (fc.fpSpeed < 15.0f) fc.fpHead[1] += (headY - fc.fpHead[1]) * (1.0f - std::exp(-dt / 1.5f));
             // view direction: the player's facing; with a lock-on target, eased toward the target every frame (the
             // lock-on turn FUN_00128fc0 runs in 30 Hz steps that can overshoot close up)
             if (const PlayerControl* ctl = playerCtl(); ctl != nullptr && ctl->target != nullptr) {
@@ -1863,18 +1842,8 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
             const float vx = std::sin(fc.fpLookYaw), vz = std::cos(fc.fpLookYaw);
             static const bool traceFp = std::getenv("BAROQUE_TRACE_FP") != nullptr;   // PORT: debug trace
             if (traceFp) std::fprintf(stderr, "fp t=%llu player %.2f view %.2f\n", static_cast<unsigned long long>(engine().tickCount), playerYaw * 57.29578f, fc.fpLookYaw * 57.29578f);
-            // our own step bob (one dip per step, a sway per stride) and breathing (about one breath in 4.5 s)
-            const float stepLen = 55.0f + 65.0f * run;   // units per step: walk .. run
-            fc.fpStepPhase = std::fmod(fc.fpStepPhase + 3.14159265f * moved / stepLen, 6.2831853f * 64.0f);
-            fc.fpTime = std::fmod(fc.fpTime + dt, 1000.0f);
-            const float amp = std::clamp(fc.fpSpeed / 90.0f, 0.0f, 1.0f) * (1.2f + 2.3f * run);
-            const float bobY = -amp * std::fabs(std::sin(fc.fpStepPhase));
-            const float sway = amp * 0.45f * std::sin(fc.fpStepPhase * 0.5f);
-            const float breath = std::sin(fc.fpTime * 6.2831853f * 0.22f);
-            const float lean = 6.0f + 30.0f * run;       // forward of the player's position (the run lean)
-            const float eye[3] = {plPos[0] + vx * lean - vz * sway, plPos[1] + fc.fpHead[1] + 10.0f + bobY + idle * 0.9f * breath,
-                                  plPos[2] + vz * lean + vx * sway};
-            const float pr = (fc.fpPitchDeg + idle * 0.35f * breath + bobY * 0.15f) * 3.14159265f / 180.0f;
+            const float eye[3] = {camM.m[12], camM.m[13], camM.m[14]};
+            const float pr = fc.fpPitchDeg * 3.14159265f / 180.0f;
             const float look[3] = {vx * std::cos(pr), -std::sin(pr), vz * std::cos(pr)};
             const float b[3] = {-look[0], -look[1], -look[2]};            // camera +0x70: target -> eye
             const float rt[3] = {b[2] / std::cos(pr), 0.0f, -b[0] / std::cos(pr)};   // worldUp x b, normalised
@@ -1884,11 +1853,6 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
                 for (int k = 0; k < 3; ++k) camM.m[size_t(row * 4 + k)] = rows[row][k];
             camM.m[12] = eye[0]; camM.m[13] = eye[1]; camM.m[14] = eye[2];
         }
-    } else if (havePlayer && !evCam && (r.ctl.flags & 0x20u) != 0 && r.camWorld.fpHeadValid) {
-        // PORT: original first person: FUN_0013e340 keeps the eye above the player's position; the run animation
-        // leans the head ahead of it, into view. The presented eye moves to the head joint's x / z (presentation only).
-        camM.m[12] = plPos[0] + r.fpHeadOffset[0];
-        camM.m[14] = plPos[2] + r.fpHeadOffset[2];
     } else if (havePlayer && !evCam && freeCamera().active) {
         // PORT (free camera only): while L2 holds a lock-on target, the camera swings round behind the player to keep
         // the target in view (the original camera has no such tracking; there the lock-on only turns the character)
@@ -1953,26 +1917,15 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
     r.renderer.begin(view, proj);
     const Chr* cutPlayer = updateSeeThrough(r, camM, view, proj, havePlayer && !evCam, plPos, draws, screenW, screenH);
     r.renderer.begin(view, proj);   // PORT: rebind after the silhouette mask pass
-    // PORT (first person): the eye sits 10 above the Head joint, inside the player's own head. The PS2's VU1 renderer
-    // drops whole triangles that reach past the near plane instead of clipping them, so there the head vanished; a GL
-    // clip leaves the inside of the face on screen. Only the player's own pixels nearer than kFpHeadClear are dropped
-    // (the body further down and every other character stay).
+    // first person (FUN_001075a0): the player drawn pushed behind the eye and pitched with the view, without its head,
+    // hair and head-area attachments (chrDrawAt fpPitch)
     const Chr* fpPlayer = nullptr;
-    if (!evCam && (r.ctl.flags & 0x20u) != 0 && cutPlayer == nullptr) {
-        constexpr float kFpHeadClear = 28.0f;
-        fpPlayer = characters().player();
-        alchemy::SceneRenderer::CutParams fc;
-        fc.enabled = true;
-        fc.floorY = -1.0e9f;
-        fc.chrNearFade[0] = kFpHeadClear;
-        fc.chrNearFade[1] = kFpHeadClear + 0.01f;
-        r.renderer.setCut(fc);
-        r.renderer.setCutMeshes(nullptr);
-    }
+    if (!evCam && (r.ctl.flags & 0x20u) != 0) fpPlayer = characters().player();
+    const float fpPitch = std::asin(std::clamp(camM.m[9], -1.0f, 1.0f));   // camera +0x70 (target -> eye) y: down > 0
     for (int pass = 0; pass < 2; ++pass) {
         if (r.world && !r.worldHidden) r.world->draw(r.renderer, pass);   // FUN_0011ed90 hides the floor root
         for (const present::DrawChr& d : draws) {
-            r.renderer.setCutAllowed(fpPlayer != nullptr ? d.c == fpPlayer : d.c != cutPlayer);   // PORT: the player is never dithered (first person: only it)
+            r.renderer.setCutAllowed(d.c != cutPlayer);   // PORT: the player is never dithered
             r.renderer.setCutUniform(seeThroughChr(d.c));
             alchemy::Mat4 lw;
             if (lust != nullptr && lustSwap(r, d, camM, &lw)) {
@@ -1981,7 +1934,7 @@ bool gameRender3D(int screenW, int screenH, float alpha) {
                 modelEndDraw(r.renderer);
                 continue;
             }
-            chrDrawAt(*d.c, d.state, r.renderer, pass);
+            chrDrawAt(*d.c, d.state, r.renderer, pass, fpPlayer != nullptr && d.c == fpPlayer ? &fpPitch : nullptr);
         }
     }
     r.renderer.setCutAllowed(true);

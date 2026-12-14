@@ -21,7 +21,9 @@ struct ChrDrawState {
 };
 
 // chrDraw (character.cpp) from a snapshot state; objects go to objectDrawAt
-void chrDrawAt(const Chr& c, const ChrDrawState& s, alchemy::SceneRenderer& r, int pass);
+// fpPitch non-null: the player in first person (FUN_001075a0 draw pass): the model pushed behind the eye and pitched
+// with the view by *fpPitch (radians, positive = looking down), the head / hair and the head-area attachments left out.
+void chrDrawAt(const Chr& c, const ChrDrawState& s, alchemy::SceneRenderer& r, int pass, const float* fpPitch = nullptr);
 // objectDraw (objects.cpp) at the given published matrix
 void objectDrawAt(const Chr& c, const alchemy::Mat4& m, int64_t animTimeNs, alchemy::SceneRenderer& r, int pass);
 // chrClassDraw (enemy_classes.cpp, E19 shell) at the given matrix

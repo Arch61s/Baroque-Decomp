@@ -70,7 +70,7 @@ struct CameraWorld {
     // first person only (0x50b620 & 0x20)
     bool fpLookValid = false;           // chain *(*(*(player+0x2c)+4)+0x58) -> +0x14 != 0 -> +0x18 -> +0xc != 0
     float fpLookVec[3] = {};            // the float[3] that chain ends at (FUN_0013f130)
-    bool fpHeadValid = false;           // player+0x18 in {0,2} && *(*(*(*(player+0x2c)+8)+0xc)+4) == 0
+    bool fpHeadValid = false;           // player+0x18 in {0,2} && *(*(*(*(player+0x2c)+8)+0xc)+4) == 0 (HP 0)
     float fpHeadY = 0.0f;               // y of bone "Head" (string 0x44b2b0) world translation (FUN_0013e340)
     int32_t playerModelResetCount = 0;  // *(X+8), X = *(**(player+0x2c)+0xc) (FUN_0013f560 prologue)
 };

@@ -1327,18 +1327,71 @@ void chrDraw(const Chr& c, alchemy::SceneRenderer& r, int pass, float alpha) {
 
 // PORT: chrDraw from a presenter snapshot (game/present/present_state.hpp): same part walk, the actor matrix / body
 // pose / shell matrix come from the interpolated snapshot instead of prevPos and Chr::model.pose
-void chrDrawAt(const Chr& c, const ChrDrawState& s, alchemy::SceneRenderer& r, int pass) {
+namespace {
+const char* boneName(const alchemy::Skeleton* sk, int b) {
+    return sk != nullptr && b >= 0 && static_cast<size_t>(b) < sk->bones.size() ? sk->bones[size_t(b)].name.c_str() : "";
+}
+// orig FUN_001075a0 (first-person branch, 0x1076c8..0x107ac8): before the player's draw the model's root matrix gets
+//   * the most forward (model z) of the joints "Head" / "LeftArm" / "RightArm" (0x42c8c8 / d0 / d8) moved to z = -10,
+//     i.e. 10 behind the eye (skipped when it already is at or behind -10): FUN_0039d9c0 (0, 0, -(10 + z));
+//   * 20 up: FUN_0039da90 (0, 20, 0);
+//   * the view pitch (camera +0xc8) about the point (0, 100, -10) of the moved model: FUN_0039d920 / FUN_0039e4e0 axis
+//     (1, 0, 0) angle -pitch / FUN_0039da90, multiplied in with FUN_0039d640;
+// and is restored after the pass (0x1080c4). UNVERIFIED: the Alchemy matrix helpers' pre / post order is read from the
+// operand layout (local shift and pitch, world lift), not traced into the helpers.
+alchemy::Mat4 firstPersonRoot(const alchemy::Mat4& m, const std::vector<alchemy::Mat4>& pose, const alchemy::Skeleton* sk,
+                              float pitch) {
+    float front = -1e30f;
+    if (sk != nullptr)
+        for (const char* name : {"Head", "LeftArm", "RightArm"})
+            for (size_t b = 0; b < sk->bones.size() && b < pose.size(); ++b)
+                if (sk->bones[b].name == name) front = std::max(front, pose[b].m[14]);
+    const float shift = front > -10.0f ? -(10.0f + front) : 0.0f;
+    // PORT (not in the original): 10 further back, so the running arm swing stays out of the bottom corners of the
+    // wider (widescreen) picture; attacks still reach into view
+    constexpr float extra = 10.0f;
+    const float c = std::cos(pitch), sn = std::sin(pitch);
+    alchemy::Mat4 l = alchemy::Mat4::identity();   // rotation about model x (rows: x, y, z images), forward tips down
+    l.m[5] = c;  l.m[6] = sn;
+    l.m[9] = -sn; l.m[10] = c;
+    const float py = 100.0f, pz = -(10.0f + shift);   // pivot, before the shift
+    l.m[12] = 0.0f;
+    l.m[13] = py - (py * c + pz * -sn);
+    l.m[14] = pz - (py * sn + pz * c) + shift - extra;
+    alchemy::Mat4 w = alchemy::mul(l, m);
+    w.m[13] += 20.0f;
+    return w;
+}
+// FUN_001b2b30 (before the first-person pass; FUN_001b2a50 re-links after it): the player's joint-attach graphs of
+// slots 0 "Head" (the HEAD model), 3 "Center_ImWing_Attach", 5 "Spine1", 6 "OBJ002_Attach_BASE" and the HAIR skin
+// (+0x4c, FUN_001b0d20 index 2) are unlinked; the BODY skin and the weapon slots stay.
+bool firstPersonHidden(const ChrModelPart& part, const alchemy::Skeleton* sk) {
+    if (part.attachBone == "Head") return true;
+    if (part.file) {
+        const std::string n = part.file->path().filename().string();
+        if (n.size() >= 9 && n.compare(n.size() - 9, 9, "_HAIR.IGB") == 0) return true;
+    }
+    if (part.attachBoneIndex >= 0) {
+        const std::string j = boneName(sk, part.attachBoneIndex);
+        if (j == "Head" || j == "Center_ImWing_Attach" || j == "Spine1" || j == "OBJ002_Attach_BASE") return true;
+    }
+    return false;
+}
+}  // namespace
+
+void chrDrawAt(const Chr& c, const ChrDrawState& s, alchemy::SceneRenderer& r, int pass, const float* fpPitch) {
     if (c.obj != nullptr) {
         objectDrawAt(c, s.actor, s.objAnimTime, r, pass);
         return;
     }
     if (c.model.parts.empty()) return;
-    const alchemy::Mat4& m = s.actor;
     const std::vector<alchemy::Mat4>& pose = s.body != nullptr ? *s.body : c.model.pose;
     const alchemy::Skeleton* sk = c.model.skeleton();
+    const alchemy::Mat4 m = fpPitch != nullptr ? firstPersonRoot(s.actor, pose, sk, *fpPitch) : s.actor;
     modelBeginDraw(c.model, r);
     for (const ChrModelPart& part : c.model.parts) {
         if (!part.model || !part.visible) continue;
+        if (fpPitch != nullptr && firstPersonHidden(part, sk)) continue;
         alchemy::Mat4 w = m;
         if (!part.attachBone.empty() && sk != nullptr)
             for (size_t b = 0; b < sk->bones.size() && b < pose.size(); ++b)
