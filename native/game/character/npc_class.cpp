@@ -10,6 +10,7 @@
 #include "game/flag_manager.hpp"
 #include "game/game_world.hpp"
 #include "game/hud/hud_api.hpp"
+#include "game/items/chr_adapter.hpp"
 #include "game/items/item.hpp"
 #include "game/items/item_world.hpp"
 #include "game/objects/objects.hpp"
@@ -602,9 +603,9 @@ void c18Tick(Chr& c) {
             }
             for (float& v : dir) v *= 16.0f;                  // DAT_00462c90
             const Vec3 pos{c.xf.m.pos[0], c.xf.m.pos[1] + 100.0f, c.xf.m.pos[2]};
-            // FUN_001d5780(item, pos, dir, this). UNVERIFIED: the thrower (this NPC) is not passed as a
-            // CharacterAccess (no adapter for NPCs in the items module)
-            launchItem(*item, pos, Vec3{dir[0], dir[1], dir[2]}, nullptr);
+            // FUN_001d5780(item, pos, dir, this): the angel is the thrower, so the hit test skips it (it does not
+            // catch its own throw back into the orbit) and the 'C' thrower id lets the player catch the item
+            launchItem(*item, pos, Vec3{dir[0], dir[1], dir[2]}, &chrAdapter(&c));
             c.status.block.carried = nullptr;                 // FUN_00139540
             counters().add(0x18, 1);                          // FUN_00179570(0x53c5c0, 0x18, 1)
         } else {
@@ -905,5 +906,7 @@ bool npcPartAnim(Chr& c, int part, const char* name, float blend, float speed) {
     if (clip >= 0) x.anim.change(blend, speed, clip, 0);
     return true;
 }
+
+Item** cursebringerOrbit() { return gOrbit; }
 
 }  // namespace baroque::game

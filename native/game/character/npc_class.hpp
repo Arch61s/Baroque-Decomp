@@ -19,6 +19,7 @@
 namespace baroque::game {
 
 struct Chr;
+struct Item;
 
 bool npcIsClass(const Chr& c);                       // one of the NPC classes above
 void npcTypeActivate(Chr& c);                        // orig FUN_001b3220 (type 1)
@@ -30,6 +31,7 @@ void npcClassDestroy(Chr& c);                        // dtors FUN_001b38d0 / FUN
 bool npcPartAnim(Chr& c, int part, const char* name, float blend, float speed);
 // C12A box node (+0x48 transform of OBJ007 on "Left_WEAPON00_Attach"): FUN_001b56c0 (show) / FUN_001b5680 (hide)
 void npcC12Box(Chr& c, bool show);
+Item** cursebringerOrbit();   // the three orbiting items 0x53d7d0 (save slot FUN_001b58a0 / FUN_001b5920)
 // PORT (presentation, read-only): the extra actor whose model is Chr::model.parts[partIndex] (NPC heads), null when
 // that part is not an extra actor's. Used by the snapshot presenter (game/present) to interpolate its pose.
 class ActorAnim;

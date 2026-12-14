@@ -7,6 +7,7 @@
 
 #include "game/character/character.hpp"
 #include "game/character/combat.hpp"
+#include "game/character/player_control.hpp"
 #include "game/effects/effects.hpp"
 #include "game/player_move.hpp"
 
@@ -184,8 +185,53 @@ void actEffectFollow(Chr& c) {
             effects().setMatrix(s.handle, e);   // FUN_00112770
         }
     }
-    // UNVERIFIED: the player's status-0x20000 aura (effect 0x98 at "Head" and the "FBLW" hit spheres, DAT_0044b320)
-    // of FUN_00144560 is not translated
+    // The player's status-0x20000 aura (brand ST18 on a level up, combat.cpp): effect 0x98 (handle DAT_0044b320) on
+    // the "Head" joint (0x44b328) and five "FBLW" (0x44b330) hit spheres along that joint's third matrix row.
+    if (&c == characters().player()) actPlayerAura(c);
+}
+
+// The tail of FUN_00144560 (disasm 0x144790..0x144a10). While the status bit is set: the effect is (re)created when
+// absent (FUN_00112500), its matrix is the joint's world matrix scaled by 100 (FUN_0039dc30) and, every frame, a
+// temporary type-5 entity tagged FBLW (FUN_0014a4a0 + FUN_00128690(e, 5, "FBLW"); freed by FUN_0014a620) probes
+// FUN_0014ad00(R 30, power 80, mgr, e, hitId 0, pos, m1 1, m2 0, m3 0, weapon 0, exclude player) five times, the
+// point first moved 30 along the row (the first probe 30 in front of the joint). Without the bit the effect ends:
+// FUN_00112530 kill while the event manager runs (iRam0051b620 == 1), else FUN_001126e0(h, 0, -1, -1).
+// The temporary entity comes from a free-list pool (FUN_00132b50 -> 0x53ecd8) and is released right after the five
+// probes, so each frame reuses the same block: the hit registrations (keyed by attacker) carry over between frames
+// and a victim is struck once per continuous contact. The port keeps one persistent record for the same effect.
+void actPlayerAura(Chr& c) {
+    static int gAura = -1;   // DAT_0044b320
+    if ((c.status.block.statusMask & 0x20000u) == 0) {
+        if (gAura != -1) {
+            if (hooks::eventState() == 1) effects().kill(gAura);   // FUN_00112530
+            else effects().loopOut(gAura, 0, -1, -1);              // FUN_001126e0(h, 0, -1, -1)
+            gAura = -1;
+        }
+        return;
+    }
+    if (gAura == -1 || !effects().exists(gAura)) gAura = effects().spawn(0.0f, 0x98, nullptr, nullptr, nullptr);
+    alchemy::Mat4 w = jointWorld(c, jointByName(c, "Head"));
+    Vec3f p{w.m[12], w.m[13], w.m[14]};                     // FUN_0039d9a0
+    const Vec3f row{w.m[8], w.m[9], w.m[10]};               // matrix +0x20 (read before the scale)
+    for (int k = 0; k < 4; ++k) {                           // FUN_0039dc30(m, (100, 100, 100))
+        w.m[size_t(k)] *= 100.0f;
+        w.m[size_t(4 + k)] *= 100.0f;
+        w.m[size_t(8 + k)] *= 100.0f;
+    }
+    ExiMat e;
+    for (int k = 0; k < 16; ++k) e.m[size_t(k)] = w.m[size_t(k)];
+    effects().setMatrix(gAura, e);                          // FUN_00112770
+    static Chr* const gFlameBlow = [] {                     // FUN_0014a4a0 + FUN_00128690(e, 5, "FBLW")
+        Chr* t = new Chr();
+        t->type = kChrEffect;
+        t->id = static_cast<uint32_t>('F') | (static_cast<uint32_t>('B') << 8) | (static_cast<uint32_t>('L') << 16) |
+                (static_cast<uint32_t>('W') << 24);
+        return t;
+    }();
+    for (int i = 0; i < 5; ++i) {
+        p = {p[0] + row[0] * 30.0f, p[1] + row[1] * 30.0f, p[2] + row[2] * 30.0f};
+        hitManager().testPoint(30.0f, 80.0f, gFlameBlow, 0, p, 1u, 0u, 0u, 0u, &c);
+    }
 }
 
 namespace {

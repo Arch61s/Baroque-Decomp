@@ -449,8 +449,8 @@ void GameAdapter::transformAllFloorItems(uint32_t id) {
     }
 }
 void GameAdapter::closeItemScreen() { if (screen != nullptr && sys != nullptr) screen->closeRequest(*sys); }   // FUN_001529a0(0x517b60)
-// UNVERIFIED: player action states (factories 0x1d8cb0 / 0x1d8ba0 / 0x1d8e30) are not translated: no request.
-// FUN_001db970 / FUN_001db900 / FUN_001db9e0 (Throw / Place / Give state requests, character.cpp)
+// FUN_001db970 / FUN_001db900 / FUN_001db9e0 (Throw / Place / Give) and FUN_001e16b0 (torturer Deport) state
+// requests; the states live in character.cpp (playerMenuActionRequest)
 void GameAdapter::playerActionRequest(const char* act4, int) { playerMenuActionRequest(act4); }
 // talk manager 0x53c6e0 notifications (game/talk, TALK_NATIVE.md 5)
 void GameAdapter::talkEventItemTaken(Item* it) { talkItemTaken(it); }                   // FUN_001a9cc0

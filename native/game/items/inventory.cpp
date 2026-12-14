@@ -396,6 +396,35 @@ void Inventory::rotClass(int cls) {
     }
 }
 
+// FUN_00136580, the m3 & 0x20 branch against the player (disasm 0x1366f0..0x13699c): from a random slot
+// (FUN_002071e0(0x53eb20, count - 1)) the inventory is walked once around until one item deteriorates: an SD loses
+// one ATK (FUN_001d4f70(item, -1)) and a CT one DEF (FUN_001d5030(item, -1)), both with message 0x255 and SE 0x91;
+// a heart / flesh that is neither rotten nor sealed, and not HT02 / MT03 (0x48de98.. / 0x48de78.. [V bytes]), rots
+// with message 0x254. Sealed items (+0x70 & 2) and every other class are passed over.
+void Inventory::deteriorateRandom(ItemSystem& sys) {
+    uint32_t i = sys.rand(static_cast<uint32_t>(count - 1));
+    if (count == 0) return;
+    for (int left = count; left > 0; --left) {
+        Item* it = slots[i];
+        if (it->cls == kClsSD || it->cls == kClsCT) {
+            if (!(it->flags & kItemSealed)) {
+                if (it->cls == kClsSD) addAtkMod(*it, -1);
+                else addDefMod(*it, -1);
+                sys.game->message(0x255, itemDisplayName(*it, sys));
+                sys.game->se(0x91);
+                return;
+            }
+        } else if (it->cls == kClsHT || it->cls == kClsMT) {
+            if (!(it->flags & kItemRotten) && !(it->flags & kItemSealed) && it->id != kIdHT02 && it->id != kIdMT03) {
+                it->flags |= kItemRotten;
+                sys.game->message(0x254, itemDisplayName(*it, sys));
+                return;
+            }
+        }
+        if (static_cast<int>(++i) >= count) i = 0;
+    }
+}
+
 // orig FUN_001d9710 (work/decompiled/001d9710.c)
 void Inventory::replaceItem(int idx, uint32_t newId, ItemSystem& sys) {
     unequipSlotRefresh(equippedSlotOfIndex(idx), sys);

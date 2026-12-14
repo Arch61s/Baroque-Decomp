@@ -472,6 +472,7 @@ int main(int argc, char** argv) {
     int devEvent = -1;                       // PORT: --event N (FUN_001d1d30(N) once the Game scene runs)
     long devRunEnd = -1;                     // PORT: --run-end TICK (the HP-0 run end FUN_0011ce60 on that tick)
     long devKill = -1;                       // PORT: --kill TICK (player HP = 0 on that tick -> the real death state)
+    bool devMute = false;   // PORT: --mute (test runs: master volume 0 throughout)
     struct DevStatus { uint32_t mask; long tick; } devStatus{0, -1};   // PORT: --status MASK TICK (FUN_00138660 on the player)
     struct DevWarp { float x, y, z; long tick; } devWarp{0.0f, 0.0f, 0.0f, -1};   // PORT: --warp-to X Y Z TICK
     bool devKeepHp = false;                  // PORT: --keep-hp (test: HP refilled, invincible bit 0x10000 held)
@@ -595,6 +596,7 @@ int main(int argc, char** argv) {
         if (std::strcmp(argv[i], "--warp-to") == 0 && i + 4 < argc)                                      // PORT: dev option
             devWarp = {float(std::atof(argv[i + 1])), float(std::atof(argv[i + 2])), float(std::atof(argv[i + 3])), std::atol(argv[i + 4])};
         if (std::strcmp(argv[i], "--keep-hp") == 0) devKeepHp = true;                                   // PORT: test option
+        if (std::strcmp(argv[i], "--mute") == 0) devMute = true;                                         // PORT: test option (no sound)
         if (std::strcmp(argv[i], "--hp-max") == 0 && i + 1 < argc) devHpMax = std::atoi(argv[i + 1]);  // PORT: test option
         if (std::strcmp(argv[i], "--give") == 0 && i + 1 < argc && std::strlen(argv[i + 1]) == 4) {   // PORT: dev option
             const unsigned char* c = reinterpret_cast<const unsigned char*>(argv[i + 1]);
@@ -857,7 +859,7 @@ int main(int argc, char** argv) {
         // PORT (window focus): the logic stops the moment another window is active or the window is
         // minimised (no setting). A movie stops with it (its clock is the audio the device consumed). Muted while paused.
         const bool focusPaused = !winFocused || winMinimized;
-        if (const bool mute = focusPaused; mute != focusMuted) {
+        if (const bool mute = focusPaused || devMute; mute != focusMuted) {
             SetMasterVolume(mute ? 0.0f : 1.0f);
             focusMuted = mute;
         }

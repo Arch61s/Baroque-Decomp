@@ -379,6 +379,33 @@ int main() {
     }
     expect(saved, "capture written to " + out.string());
 
+    // ---- enemy deterioration hit (FUN_00136580, m3 & 0x20 against the player) --------------------------------------
+    {
+        std::vector<Item*> kept;
+        while (inv.count > 0) kept.push_back(inv.remove(0, itemSystem()));
+        auto give = [&](uint32_t id) { Item* it = ga.createItem(id, false); if (it) inv.add(it, itemSystem()); return it; };
+        Item* heart = give(itemId("HT00"));
+        if (heart) {
+            inv.deteriorateRandom(itemSystem());
+            expect((heart->flags & kItemRotten) != 0, "deterioration: a lone HT00 rots");
+            inv.deteriorateRandom(itemSystem());
+            expect((heart->flags & kItemRotten) != 0, "deterioration: an already rotten heart is passed over");
+        }
+        Item* safe = give(itemId("HT02"));
+        Item* blade = give(itemId("SD00"));
+        if (safe && blade) {
+            const int before = blade->atkMod;
+            inv.deteriorateRandom(itemSystem());
+            expect((safe->flags & kItemRotten) == 0 && blade->atkMod == before - 1, "deterioration: HT02 never rots, the SD00 loses 1 ATK");
+            blade->flags |= kItemSealed;
+            const int sealed = blade->atkMod;
+            inv.deteriorateRandom(itemSystem());
+            expect(blade->atkMod == sealed && (safe->flags & kItemRotten) == 0, "deterioration: sealed items are untouched");
+        }
+        while (inv.count > 0) ga.freeItem(inv.remove(0, itemSystem()));
+        for (Item* it : kept) if (it) inv.add(it, itemSystem());
+    }
+
     std::printf("items check: %d passed, %d failed; UI layer sprites %d (HUD %d, transient %d); items %d; capture %s\n", gPass, gFail,
                 ui::sprites().liveCount(), statusHud().spriteCount(), uiSprite2D().liveCount(), ga.itemObjectCount(), saved ? out.string().c_str() : "-");
     hudGameExit(false);

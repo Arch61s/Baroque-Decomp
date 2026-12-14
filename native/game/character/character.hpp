@@ -85,6 +85,7 @@ enum class StateId : int {
     MenuThrow,   // factory FUN_001db970 -> vtable 0x4cede0 (item screen Throw, "TH00")
     MenuPlace,   // factory FUN_001db900 -> vtable 0x4cee00 (item screen Place, "TH06")
     MenuGive,    // factory FUN_001db9e0 -> vtable 0x4cedc0 (item screen Give, "TH07")
+    MenuTorturer,   // factory FUN_001e1710 -> FUN_001e17b0, vtable 0x4ceed0 (item screen Deport of a torturer, "TH05")
 };
 struct StateMachine {
     StateId cur = StateId::None;     // +0x04 State* (identified by its factory, +0x14 copy)

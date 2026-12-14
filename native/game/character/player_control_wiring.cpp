@@ -16,6 +16,7 @@
 #include "game/hud/hud_api.hpp"
 #include "game/items/chr_adapter.hpp"
 #include "game/items/inventory.hpp"
+#include "game/items/item_links.hpp"
 #include "game/items/item_world.hpp"
 #include "game/options.hpp"
 #include "game/pad.hpp"
@@ -176,6 +177,13 @@ bool install() {
     ch.brandSt01Value = [] { return static_cast<int>(itemSystem().word(kClsST, 1, 0x78)); };      // +0xf8
     ch.itemScreenOpen = [] { return hudItemScreenOpen(); };                                       // iRam00517b68
     ch.canWarp = [](const StatusObj& st) { return statusCanWarp(st); };                          // FUN_00138ad0
+    ch.headFlash = [] { if (Chr* p = characters().player()) linkHeadFlash(*p); };                  // FUN_0013de20
+    ch.st17Counter = [](Chr& p) {                                     // FUN_001e5610(.., 'ST17') + FUN_0013de20
+        const Vec3 at{p.xf.m.pos[0], p.xf.m.pos[1], p.xf.m.pos[2]};
+        gameAdapter().spawnTrap(at, 0, 1, 0, 0, 0x50, &chrAdapter(&p), itemId("ST17"));
+        linkHeadFlash(p);
+    };
+    ch.deteriorateItem = [] { inventory().deteriorateRandom(itemSystem()); };                      // FUN_00136580 m3 & 0x20
     ch.bx24Tick = [] { inventory().bx24Tick(); };                                                 // FUN_001d9560
     ch.parasiteElementMask = [] {                                                                 // FUN_0014b170 head
         Chr* p = characters().player();

@@ -274,6 +274,12 @@ struct Dev {
         long tick = 0;
     };
     std::vector<SpawnAt> spawnAt;   // --spawn-at ID X Y Z TICK: FUN_0012d2f0(0x50b1a0, ID, 1) like EVT op 30
+    struct ThrowAt {
+        int slot = 0;
+        long tick = 0;
+    };
+    std::vector<ThrowAt> throwAt;   // --throw-at SLOT TICK: the player throws inventory SLOT at the nearest NPC
+    long orbitLog = 0;              // --orbit-log N: the Cursebringer's orbit and the inventory every N ticks
     long tick = 0;
     const void* dungeon = nullptr;
 };
@@ -290,6 +296,9 @@ void devParse() {
                                     {static_cast<float>(std::atof(__argv[i + 2])), static_cast<float>(std::atof(__argv[i + 3])),
                                      static_cast<float>(std::atof(__argv[i + 4]))},
                                     std::atol(__argv[i + 5])});
+        if (std::strcmp(__argv[i], "--throw-at") == 0 && i + 2 < __argc)
+            gDev.throwAt.push_back({std::atoi(__argv[i + 1]), std::atol(__argv[i + 2])});
+        if (std::strcmp(__argv[i], "--orbit-log") == 0 && i + 1 < __argc) gDev.orbitLog = std::atol(__argv[i + 1]);
         if (std::strcmp(__argv[i], "--act-at") == 0 && i + 3 < __argc)
             gDev.actAt.push_back({__argv[i + 1], __argv[i + 2], std::atol(__argv[i + 3])});
     }
@@ -490,7 +499,9 @@ void actPropsResetItems(Chr& c, uint32_t actFlags) {
 
 void actPropsDevTick() {
     if (!gDev.parsed) devParse();
-    if (gDev.equipAt < 0 && gDev.trailLog <= 0 && gDev.actAt.empty() && gDev.spawnAt.empty()) return;
+    if (gDev.equipAt < 0 && gDev.trailLog <= 0 && gDev.actAt.empty() && gDev.spawnAt.empty() && gDev.throwAt.empty() &&
+        gDev.orbitLog <= 0)
+        return;
     if (gameWorld().dungeon != gDev.dungeon) {
         gDev.dungeon = gameWorld().dungeon;
         gDev.tick = 0;
@@ -516,6 +527,51 @@ void actPropsDevTick() {
             platform::log("--act-at: " + a.id + " " + a.name + (ok ? " started" : " not found"));
             break;
         }
+    }
+    for (const Dev::ThrowAt& t : gDev.throwAt) {
+        if (t.tick != gDev.tick) continue;
+        Chr* p = characters().player();
+        Inventory& inv = inventory();
+        Item* it = (t.slot >= 0 && t.slot < inv.count && t.slot < Inventory::kMaxItems) ? inv.slots[t.slot] : nullptr;
+        Chr* npc = nullptr;
+        float best = 1e30f;
+        for (Chr* c : characters().list()) {
+            if ((c->taskFlags & 0x10000000u) != 0 || c->type != kChrNpc || p == nullptr) continue;
+            const float dx = c->xf.m.pos[0] - p->xf.m.pos[0], dz = c->xf.m.pos[2] - p->xf.m.pos[2];
+            if (dx * dx + dz * dz < best) { best = dx * dx + dz * dz; npc = c; }
+        }
+        if (p == nullptr || it == nullptr || npc == nullptr) { platform::log("--throw-at: nothing to throw / no target"); continue; }
+        Vec3 d{npc->xf.m.pos[0] - p->xf.m.pos[0], 0.0f, npc->xf.m.pos[2] - p->xf.m.pos[2]};
+        const float len = std::sqrt(d.x * d.x + d.z * d.z);
+        if (len > 0.0f) { d.x /= len; d.z /= len; }
+        const Vec3 pos{p->xf.m.pos[0], p->xf.m.pos[1] + 100.0f, p->xf.m.pos[2]};
+        char buf[128];
+        std::snprintf(buf, sizeof buf, "--throw-at: slot %d (%c%c%c%c) at %s dist %.0f", t.slot, char(it->id & 0xff),
+                      char((it->id >> 8) & 0xff), char((it->id >> 16) & 0xff), char(it->id >> 24), npc->idString().c_str(),
+                      double(len));
+        platform::log(buf);
+        throwHeldItem(*it, pos, d, chrAdapter(p), itemSystem());   // FUN_001d5640, as the menu Throw
+    }
+    if (gDev.orbitLog > 0 && gDev.tick % gDev.orbitLog == 0) {
+        auto name = [](const Item* it) {
+            if (it == nullptr) return std::string("-");
+            char b[48];
+            std::snprintf(b, sizeof b, "%c%c%c%c@%p", char(it->id & 0xff), char((it->id >> 8) & 0xff), char((it->id >> 16) & 0xff),
+                          char(it->id >> 24), static_cast<const void*>(it));
+            return std::string(b);
+        };
+        Item** o = cursebringerOrbit();
+        std::string line = "orbit-log t=" + std::to_string(gDev.tick) + " orbit=" + name(o[0]) + "," + name(o[1]) + "," + name(o[2]);
+        for (Chr* c : characters().list())
+            if ((c->taskFlags & 0x10000000u) == 0 && c->idString() == "C18A")
+                line += " carried=" + name(static_cast<const Item*>(c->status.block.carried)) + " angel=(" +
+                        std::to_string(int(c->xf.m.pos[0])) + "," + std::to_string(int(c->xf.m.pos[2])) + ")";
+        if (Chr* p = characters().player())
+            line += " player=(" + std::to_string(int(p->xf.m.pos[0])) + "," + std::to_string(int(p->xf.m.pos[2])) + ")";
+        line += " inv=";
+        Inventory& inv = inventory();
+        for (int i = 0; i < inv.count && i < Inventory::kMaxItems; ++i) line += name(inv.slots[i]) + " ";
+        platform::log(line);
     }
     if (gDev.tick == gDev.equipAt) {
         Inventory& inv = inventory();

@@ -15,6 +15,7 @@
 #include "game/hud/hud_api.hpp"
 #include "game/items/inventory.hpp"
 #include "game/items/item.hpp"
+#include "game/items/item_effects.hpp"
 #include "game/items/item_screen.hpp"
 #include "game/items/item_world.hpp"
 #include "game/objects/objects.hpp"
@@ -845,6 +846,26 @@ void menuActionUpdate(Chr& c, bool give) {
     }
     statePop(c);
 }
+// ---- item screen Deport of a torturer (factory FUN_001e1710 -> FUN_001e17b0, vtable 0x4ceed0) ----
+// enter FUN_001e12e0: both hand models hidden (FUN_001b2980(chr, 0 / 1, 0)), the TL item model (FUN_001d34b0(8))
+// attached on "Left_WEAPON00_Attach" (0x464680; +0xc non-null = held), move velocity zeroed, ACT "TH05" + "_00"
+// (0x4646a8 / 0x4646b0). Same shape as the menu actions above, so it reuses menuActionEnter.
+// update FUN_001e1550: at the ACT 0x100000 trigger while held, the item in use (uRam0053d9c4) is identified
+// ("Identified %s.", counter 0xc), deported onto the player (FUN_001e1110(chr, chr, item)), removed from the
+// inventory (FUN_001d69a0 / FUN_001d6840), freed (FUN_001b7570) and the model released (FUN_001e14d0); when the
+// ACT ends the state pops. exit FUN_001e1490: model released, hand models back (FUN_001b2930) = throwLockExit.
+void torturerActionUpdate(Chr& c) {
+    StateMachine& sm = c.sm;
+    if (c.act.currentName() != nullptr) {
+        if (!sm.throwHeld) return;
+        if ((c.act.flags() & 0x100000u) == 0) return;
+        torturerUseComplete(itemSystem());
+        sm.throwHeld = false;                                          // FUN_001e14d0
+        return;
+    }
+    statePop(c);
+}
+
 // orig FUN_001ce360 -> FUN_001cdf30 (exit): the hand models come back
 void throwLockExit(Chr& c) {
     if (&c == characters().player()) {
@@ -861,6 +882,7 @@ void stateEnter(Chr& c, StateId s) {
     case StateId::MenuThrow: menuActionEnter(c, "TH00"); break;   // 0x463d08
     case StateId::MenuPlace: menuActionEnter(c, "TH06"); break;   // 0x463d10
     case StateId::MenuGive: menuActionEnter(c, "TH07"); break;    // 0x463d20
+    case StateId::MenuTorturer: menuActionEnter(c, "TH05"); break;   // FUN_001e12e0, 0x4646a8
     case StateId::HitStagger: flinchEnter(c); break;
     case StateId::Knockback: knockbackEnter(c); break;
     case StateId::Pull: pullEnter(c); break;
@@ -879,6 +901,7 @@ void stateExit(Chr& c, StateId s) {
     case StateId::MenuThrow:
     case StateId::MenuPlace:
     case StateId::MenuGive: throwLockExit(c); break;   // FUN_001cdf30 (+ dtor FUN_001ce180)
+    case StateId::MenuTorturer: throwLockExit(c); break;   // FUN_001e1490 (FUN_001e14d0 + FUN_001b2930 x2)
     case StateId::Event: playerEventExit(c); break;
     case StateId::DeathA:
     case StateId::DeathB:
@@ -905,6 +928,7 @@ void stateUpdate(Chr& c) {
     case StateId::MenuThrow:
     case StateId::MenuPlace: menuActionUpdate(c, false); break;
     case StateId::MenuGive: menuActionUpdate(c, true); break;
+    case StateId::MenuTorturer: torturerActionUpdate(c); break;   // FUN_001e1550
     case StateId::Event: playerEventUpdate(c); break;
     case StateId::TypeId: typeIdUpdate(c); break;   // FUN_001b2ff0 (player_event.cpp)
     default: break;
@@ -965,6 +989,7 @@ bool playerMenuActionRequest(const char* act4) {
     if (std::strncmp(act4, "TH00", 4) == 0) s = StateId::MenuThrow;
     else if (std::strncmp(act4, "TH06", 4) == 0) s = StateId::MenuPlace;
     else if (std::strncmp(act4, "TH07", 4) == 0) s = StateId::MenuGive;
+    else if (std::strcmp(act4, "TL") == 0) s = StateId::MenuTorturer;   // FUN_001e16b0 (useTorturer)
     else return false;
     Chr* p = characters().player();
     if (p == nullptr) return false;

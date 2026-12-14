@@ -12,6 +12,7 @@
 #include "game/character/character.hpp"
 #include "game/character/combat.hpp"
 #include "game/character/model_fx.hpp"
+#include "game/character/npc_class.hpp"
 #include "game/character/player_control.hpp"
 #include "game/character/status_set.hpp"
 #include "game/dungeon.hpp"
@@ -1216,8 +1217,41 @@ void installGameHooks() {
     sh.playerHiddenStats = [] { if (Chr* p = characters().player()) statusHiddenStats(p->status); };
     sh.writePlayer = [](uint8_t* d) { if (Chr* p = characters().player()) playerRecordWrite(p->status, d); };   // FUN_00139750
     sh.readPlayer = [](const uint8_t* d) { if (Chr* p = characters().player()) playerRecordRead(p->status, d); };  // FUN_00139b40
-    // sh.databaseCounter (0x53dcc8), writeInventoryA / writeOuterBoxes (0x53d7d0 list, 0x53d910 +0xbc boxes): the items
-    // module has no translation of FUN_001b58a0 / FUN_001daad0 yet; the slot bytes round-trip unchanged.
+    sh.databaseCounter = [] { return collectorBag().count; };              // iRam0053dcc8 (0x53dc00 +0xc8)
+    // FUN_001b58a0 / FUN_001b5920: the Cursebringer's three orbiting items 0x53d7d0, one 0x198 record each (an empty
+    // slot writes a zero record, FUN_00116560; the reader stores only the items it got, FUN_001d5bc0 != 0).
+    sh.writeInventoryA = [](uint8_t* dst) {
+        Item** orbit = cursebringerOrbit();
+        for (int i = 0; i < 3; ++i) {
+            ItemSaveRecord r;
+            writeItemRecord(orbit[i], r);                                  // FUN_001d5a50 / FUN_00116560
+            std::memcpy(dst + i * sizeof r, &r, sizeof r);
+        }
+    };
+    sh.readInventoryA = [](const uint8_t* src) {
+        Item** orbit = cursebringerOrbit();
+        for (int i = 0; i < 3; ++i) {
+            ItemSaveRecord r;
+            std::memcpy(&r, src + i * sizeof r, sizeof r);
+            if (Item* it = readItemRecord(r, itemSystem())) orbit[i] = it;  // FUN_001d5bc0
+        }
+    };
+    // FUN_001daad0 / FUN_001dab50(0x53d910): the inventory's +0xbc list (0x14 items kept over a new game, scattered
+    // on floor 100 by FUN_001d9a20), same record layout.
+    sh.writeOuterBoxes = [](uint8_t* dst) {
+        for (int i = 0; i < Inventory::kMaxItems; ++i) {
+            ItemSaveRecord r;
+            writeItemRecord(inventory().partB[i], r);
+            std::memcpy(dst + i * sizeof r, &r, sizeof r);
+        }
+    };
+    sh.readOuterBoxes = [](const uint8_t* src) {
+        for (int i = 0; i < Inventory::kMaxItems; ++i) {
+            ItemSaveRecord r;
+            std::memcpy(&r, src + i * sizeof r, sizeof r);
+            if (Item* it = readItemRecord(r, itemSystem())) inventory().partB[i] = it;
+        }
+    };
     StageHooks& st = stageHooks();
     st.hideFloor = [] { rt().worldHidden = true; };                         // FUN_0011ed90(0x50a350)
     st.requestFloor = [](int floor) { requestFloor(rt().obj, floor, 1); };  // FUN_0011bfe0(0x50a2a0, floor, 1)

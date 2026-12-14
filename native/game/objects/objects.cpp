@@ -157,7 +157,7 @@ void objectInit(Chr& c) { objClassInit(c); }
 void objectTick(Chr& c) {
     if (c.obj == nullptr) return;
     if (c.obj->cls == ObjClass::Helper) {
-        if (!itemTaskTick(c)) helperTick(c);   // item trap / BN18 field records (item_tasks.cpp) first
+        if (!itemTaskTick(c) && !swingShotTick(c)) helperTick(c);   // item trap / BN18 field records (item_tasks.cpp), swing shots (swing_shots.cpp) first
     } else if (!objectsDeepTick(c)) {
         objClassTick(c);
     }
@@ -389,7 +389,7 @@ void objSeStop(int handle) {   // FUN_00115820(0x4e9790, handle, 2)
 //   FUN_001b8650 O00B levers: model refcount 0x53d7e0, hurt volume FUN_0014ace0 (done by the reaper), looping SE
 //     +0x40 stopped (FUN_00115820(snd, +0x40, 2)).
 void objectDestroy(Chr& c) {
-    if (c.obj == nullptr || objectsDeepDestroy(c) || itemTaskDestroy(c)) return;
+    if (c.obj == nullptr || objectsDeepDestroy(c) || itemTaskDestroy(c) || swingShotDestroy(c)) return;
     ObjData& o = *c.obj;
     if (o.cls == ObjClass::Helper && o.helperKind == 0x1bb990u) {
         if (o.I(0x28) != -1) fxStop(o.I(0x28));

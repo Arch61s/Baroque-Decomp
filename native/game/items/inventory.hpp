@@ -47,6 +47,7 @@ struct Inventory {
     int randomUnequipped(ItemSystem& sys) const;           // orig FUN_001d9450
     void bx24Tick();                                       // orig FUN_001d9560
     void rotClass(int cls);                                // orig FUN_001d9610
+    void deteriorateRandom(ItemSystem& sys);              // FUN_00136580 m3 & 0x20 branch (0x1366f0..0x13699c)
     void replaceItem(int idx, uint32_t newId, ItemSystem& sys);   // orig FUN_001d9710
     bool hungryChestSwap(int idx, ItemSystem& sys);        // orig FUN_001d97e0
     Item* swapSlot(int idx, Item* item);                   // orig FUN_001d9840

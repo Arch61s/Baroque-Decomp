@@ -463,17 +463,19 @@ void swingReach(ActRunner& act, Chr& owner, Vec3f& ofs, float k) {
 // FUN_001e6550 with a sword (weapon class < 3) under PRMITEM ST14 +0x78 (0x778); brand 'ST15' (0x44b348) reach x1.5
 // under ST15 +0x78 (0x7f8) on Hit_c; otherwise a second rand(99) against the equipped category-2 records: 0x10 / 0x11 /
 // 0x12 element shots FUN_001e70c0(player, bone, 1 / 2 / 4, FUN_001344f0(-1)), 0x13 shot FUN_001e6550, 0x1d reach =
-// unit offset * record +2 (a failed 0x1d roll subtracts its chance).
-// UNVERIFIED: the shot objects FUN_001e6550 / FUN_001e70c0 (type-5 entities, vtables 0x4cf0f0 / 0x4cf060) are not
-// translated; their rolls end the function as in the original.
-void playerSwingEffects(ActRunner& act, Chr& owner, Vec3f* ofs) {
+// unit offset * record +2 (a failed 0x1d roll subtracts its chance). The shots are the type-5 entities of
+// objects/swing_shots.cpp (vtables 0x4cf0f0 / 0x4cf060). Hit_c passes its bone name (record +0x1c) as `bone`; Hit_a /
+// Hit_b pass no bone and no offset (0x147750 / 0x147804).
+void playerSwingEffects(ActRunner& act, Chr& owner, Vec3f* ofs, const char* bone) {
     if (!isPlayer(&owner)) return;
     const uint32_t r = rng().rand(99);
     const uint32_t brand = owner.status.block.brand;
     if (brand == tagOf("ST14")) {
         if (static_cast<unsigned>(weaponClass()) < 3u && gHooks.brandValue &&
             r < static_cast<uint32_t>(gHooks.brandValue(14))) {
-            return;   // FUN_001e6550(player, FUN_001344f0(st, -1)) + FUN_0013de20 (not translated)
+            if (gHooks.swingWave) gHooks.swingWave(owner, statusAtk(owner.status, -1));   // FUN_001e6550(player, FUN_001344f0(st, -1))
+            if (gHooks.headFlash) gHooks.headFlash();                                      // FUN_0013de20
+            return;
         }
     } else if (brand == tagOf("ST15") && ofs != nullptr && gHooks.brandValue &&
                r < static_cast<uint32_t>(gHooks.brandValue(15))) {
@@ -488,7 +490,16 @@ void playerSwingEffects(ActRunner& act, Chr& owner, Vec3f* ofs) {
         if (e.category != 2) continue;
         const uint32_t ch = static_cast<uint32_t>(static_cast<int>(static_cast<int16_t>(e.chance)));
         if (e.type >= 0x10 && e.type <= 0x13) {
-            if (r2 < ch) return;   // FUN_001e70c0 / FUN_001e6550 shot (not translated)
+            if (r2 < ch) {
+                const int atk = statusAtk(owner.status, -1);   // FUN_001344f0(st, -1)
+                if (e.type == 0x13) {
+                    if (gHooks.swingWave) gHooks.swingWave(owner, atk);   // FUN_001e6550(player, atk)
+                } else if (gHooks.elementBolt) {
+                    // FUN_001e70c0(player, bone, 1 / 2 / 4, atk) for the records 0x10 / 0x11 / 0x12
+                    gHooks.elementBolt(owner, bone, 1 << (e.type - 0x10), atk);
+                }
+                return;
+            }
         } else if (e.type == 0x1d) {
             if (r2 < ch) {
                 if (ofs == nullptr) return;   // PORT: Hit_a / Hit_b pass a null offset (the original normalises it)
@@ -516,7 +527,9 @@ void actCombatCommand(Chr& owner, ActRunner& act, const data::ActCmnd& c) {
         decodeAttributes(c, m1, m2, m3);
         Vec3f ofs{};
         if (c.cmd == ActCommand::Hit_c) ofs = {argF(8), argF(9), argF(10)};
-        playerSwingEffects(act, owner, c.cmd == ActCommand::Hit_c ? &ofs : nullptr);   // FUN_001462c0
+        const std::string hitBone = c.cmd == ActCommand::Hit_c ? argS(7) : std::string();
+        playerSwingEffects(act, owner, c.cmd == ActCommand::Hit_c ? &ofs : nullptr,
+                           c.cmd == ActCommand::Hit_c ? hitBone.c_str() : nullptr);   // FUN_001462c0
         HitSlot* s = gHits.freeSlot();
         if (s != nullptr) {
             s->owner = &owner;
@@ -940,8 +953,12 @@ void invertVt(StatusObj& s) {
 // scale 100): bit 0 effect 0xd, bit 0x80 HP / VT inversion (0x100000 HP only, 0x200000 VT only; messages
 // 0x27b/0x27c HP, 0x283/0x284 VT, effect 0x7b with yaw rand(0x167), SE 0x93), bit 0x100 HP -> 1 + SE 0x66.
 // The effects are skipped while the item screen is open (iRam00517b68).
-// UNVERIFIED: bit 0x1000 (teleport FUN_00124660 + effect 0x83 + SE 0x45) and bits 0x400 / 0x200 (flesh item drops
-// FUN_0012ce70 / FUN_001d5410 + FUN_00207350 of the owner) are not translated (room search / item entity creation).
+// Bit 0x1000 warps the owner to a random cell outside its room (FUN_00124660(out, room, 0x1000) == 1; an E19 whose
+// shell node is visible may land in any room) with effect 0x83 at the old mid point and SE 0x45 at the new position.
+// Bit 0x400 turns the owner into an 'HT00' herb (0x44b0e0), bit 0x200 into an 'MT00' meat (0x44b0e8) marked rotten
+// (+0x70 |= 4 unless sealed (+0x70 & 2) or the new item is 'HT02' / 'MT03'): FUN_0012ce70(0x50b1a0, tag, 1), effect
+// 0x6c at the mid point, the item at (x, mid y, z) dropped by FUN_001d5410(-1.0, item, 0), SE 0x55 at the owner, and
+// the owner removed (FUN_00207350) even when no item was created (disasm 0x13829c..0x138640).
 }  // namespace
 
 void statusInstantEffects(StatusObj& s, uint32_t bits) {
@@ -985,6 +1002,36 @@ void statusInstantEffects(StatusObj& s, uint32_t bits) {
     if ((bits & 0x100u) != 0) {
         statusAddHp(s, -(b.hp + -1));   // HP -> 1
         se3d(0x66, self->xf.m.pos);
+    }
+    if ((bits & 0x1000u) != 0) {
+        int room = self->cell != nullptr ? static_cast<int>(*self->cell & 0xfu) : -1;
+        if (tag3(self->id) == (tagOf("E19\0") & 0xffffffu)) {   // 0x44b0d8: +0x40 shell actor, node flag bit 0
+            const ChrModel* sh = self->cd.shell.get();
+            if (sh != nullptr && !sh->parts.empty() && sh->parts[0].visible) room = -1;
+        }
+        float out[3] = {0.0f, 0.0f, 0.0f};
+        Dungeon* dg = gameWorld().dungeon;
+        if (dg != nullptr && dg->randomCellOutside(out, room, 0x1000) == 1) {   // FUN_00124660
+            effect(0x83, mid);
+            self->xf.m.pos = {out[0], out[1], out[2]};
+            se3d(0x45, self->xf.m.pos);
+        }
+    }
+    for (const uint32_t bit : {0x400u, 0x200u}) {
+        if ((bits & bit) == 0) continue;
+        Chr* e = characters().createTag(tagOf(bit == 0x400u ? "HT00" : "MT00"), true);   // FUN_0012ce70(0x50b1a0, tag, 1)
+        if (e != nullptr && e->item != nullptr) {
+            effect(0x6c, mid);
+            Item& it = *e->item;
+            it.pos = Vec3{self->xf.m.pos[0], mid[1], self->xf.m.pos[2]};
+            e->xf.m.pos = {it.pos.x, it.pos.y, it.pos.z};
+            e->prevPos = e->xf.m.pos;                                      // PORT: presentation interpolation
+            if (bit == 0x200u && it.id != tagOf("HT02") && it.id != tagOf("MT03") && (it.flags & kItemSealed) == 0)
+                it.flags |= kItemRotten;
+            dropItemAtActor(it, -1.0f, nullptr, itemSystem());             // FUN_001d5410(-1.0, item, 0)
+            se3d(0x55, self->xf.m.pos);
+        }
+        entityRemove(*self);                                               // FUN_00207350(owner); 0x200 is still tested
     }
 }
 
@@ -1211,8 +1258,8 @@ bool applyDamage(StatusObj& vic, Chr* attacker, int dmg, uint32_t m3, void* evol
         }
         return false;
     }
-    // m3 & 0x20 against the player: a random inventory item rots (inventory module; UNVERIFIED, not translated --
-    // the original draws rand(count - 1) only when the inventory is non-empty)
+    // m3 & 0x20 against the player: one item deteriorates (0x1366f0..0x13699c, items module)
+    if ((m3 & 0x20u) != 0 && isPlayer(self) && gHooks.deteriorateItem) gHooks.deteriorateItem();
     if ((m3 & 0x200u) != 0) statusAddVt(vic, dmg);
     if ((m3 & 0x400u) != 0) statusAddHp(vic, dmg);
     if ((m3 & 0x600u) != 0) return false;
@@ -1557,7 +1604,7 @@ void hitFx(float value, Chr& victim, Chr* attacker, uint32_t m1, uint32_t m2, ui
 // 0x0e knockback 0x800, 0x14 0x1, 0x16 steal 0x40, 0x0a HP cost (SE 0x8d when negative), 0x0c drain 0x100 (an 'SD23'
 // sword is returned as the evolving item), 0x0d VT drain 0x80, 0x1e infusion m1 0x10000 / 0x20000 by record (SE 0xb1),
 // 0x1f status bits into m2 (+2 bit 0x800: one of them at random; bits 0x1000 | 0x2000 with rand(2) == 0: inflicted on
-// the player instead). Each roll except 0x0a subtracts its chance. UNVERIFIED: FUN_0013de20 (ST12 flash) omitted.
+// the player instead). Each roll except 0x0a subtracts its chance. ST12 hit: m3 |= 0x800 and FUN_0013de20 (0x14b2b8).
 void* playerAttackAttributes(uint32_t& m1, uint32_t& m2, uint32_t& m3, int hitId) {
     m1 = m2 = m3 = 0;
     Chr* p = player();
@@ -1566,7 +1613,10 @@ void* playerAttackAttributes(uint32_t& m1, uint32_t& m2, uint32_t& m3, int hitId
     if (gHooks.parasiteElementMask) m1 = m1 | gHooks.parasiteElementMask();
     if (p->status.block.brand == tagOf("ST12") && gHooks.brandValue) {
         const uint32_t r = rng().rand(99);
-        if (r < static_cast<uint32_t>(gHooks.brandValue(12))) m3 = m3 | 0x800;   // + FUN_0013de20
+        if (r < static_cast<uint32_t>(gHooks.brandValue(12))) {
+            m3 = m3 | 0x800;
+            if (gHooks.headFlash) gHooks.headFlash();                  // FUN_0013de20 (0x14b2b8)
+        }
     }
     uint32_t r = rng().rand(99);
     for (const EquipEffect& e : equipEffects()) {
@@ -1886,7 +1936,10 @@ void react(Chr& c, uint32_t m3, const Vec3f& src, bool invert) {
     StatusBlock& b = c.status.block;
     if ((b.statusMask & 0x10000u) != 0) return;
     if (isPlayer(&c)) {
-        if (b.brand == tagOf("ST02") && (m3 & 0x2800u) != 0) m3 &= 0xffffd7ffu;   // + FUN_0013de20 flash
+        if (b.brand == tagOf("ST02") && (m3 & 0x2800u) != 0) {
+            m3 &= 0xffffd7ffu;
+            if (gHooks.headFlash) gHooks.headFlash();                  // FUN_0013de20 (0x12a7c8)
+        }
     } else {
         const uint32_t t = tag3(c.id);
         if (t == (tagOf("E19\0") & 0xffffffu)) {

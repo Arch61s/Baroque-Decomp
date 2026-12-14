@@ -123,9 +123,15 @@ struct CombatHooks {
     // FUN_00136580 tail: (item +0x54 + +0x60 < 99) && FUN_001d4ee0(item, amount) == 1 -> message 0x252 with the name
     std::function<void(void* item, int amount)> evolveItem;
     std::function<void()> bx24Tick;                                       // FUN_001d9560(0x53d910)
-    // FUN_001e5610(player pos, 0, 1, 0, 0, 0x50, player, 'ST17') + FUN_0013de20 (ST17 brand counter of FUN_001351b0).
-    // UNVERIFIED: the effect-damage object FUN_001e5610 is not translated; unset = no counter object.
+    std::function<void()> deteriorateItem;                                // FUN_00136580 m3 & 0x20 (Inventory::deteriorateRandom)
+    // FUN_001e5610(player pos, 0, 1, 0, 0, 0x50, player, 'ST17') + FUN_0013de20 (ST17 brand counter of FUN_001351b0,
+    // call at 0x135468: a1..t1 = 0, 1, 0, 0, 0x50, t2 = the player, t3 = 'ST17' from 0x44b080).
     std::function<void(Chr& player)> st17Counter;
+    std::function<void()> headFlash;                                      // FUN_0013de20 (effect 0x68 at the player's "Head")
+    // swing shots of FUN_001462c0 (objects/swing_shots.cpp): FUN_001e6550(player, atk) ground wave; FUN_001e70c0(player,
+    // bone name or null, element 1 / 2 / 4, atk) element bolt from the joint
+    std::function<void(Chr& player, int atk)> swingWave;
+    std::function<void(Chr& player, const char* bone, int element, int atk)> elementBolt;
     // status visuals FUN_00137f40 / status tick: FUN_00112560 (stop), FUN_001122d0 (move), sound manager FUN_001161b0
     // (SE override off; on = status_set.cpp statusVisualOn)
     std::function<void(int id)> effectStop;

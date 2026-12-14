@@ -130,6 +130,9 @@ int fxOnGround(int fx, const Vec3f& pos);
 // FUN_001e4400 (vtable 0x4cef40), type-5 helpers. True when `c` is one of them (tick / destructor handled).
 bool itemTaskTick(Chr& c);
 bool itemTaskDestroy(Chr& c);
+// The player's swing shots FUN_001e6550 / FUN_001e70c0 (swing_shots.cpp). True when `c` is one of them.
+bool swingShotTick(Chr& c);
+bool swingShotDestroy(Chr& c);
 int objSe3d(int id, const Vec3f& pos, float vol = 1.0f);   // FUN_00115470(vol, 0x4e9790, id, pos) -> handle
 void objSeStop(int handle);                           // FUN_00115820(0x4e9790, handle, 2)
 void objSeMove(int handle, const Vec3f& pos);         // FUN_00116260(0x4e9790, handle, pos)
