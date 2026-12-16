@@ -1,7 +1,14 @@
 #include "platform/input.hpp"
 #include "platform/controls.hpp"
+#include "platform/platform.hpp"
 #include "raylib.h"
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+// PORT (Linux): GLFW (built into raylib) tells a joystick with a gamepad mapping from any other joystick device
+extern "C" int glfwJoystickIsGamepad(int jid);
 // PORT: the whole file is the PC side of the pad. It produces the libpad sample FUN_0020c360 would have read
 // (RUNTIME.md 2.1/2.2); the bindings come from platform/controls.* (controls.ini). Nothing here is original code.
 namespace baroque::platform {
@@ -64,10 +71,41 @@ bool bindsMouse(const InputBinding& b, int code) {
 }
 
 // Gamepad: -1 when disabled / none connected.
+// PORT (Linux): extra mappings once (Steam's SDL_GAMECONTROLLERCONFIG, <exe>/gamecontrollerdb.txt) and a log line
+// whenever the set of joysticks changes, so a pad that is present but unmapped shows up in baroque.log
+void padSetup() {
+    static bool done = false;
+    if (!done) {
+        done = true;
+        if (const char* env = std::getenv("SDL_GAMECONTROLLERCONFIG"); env != nullptr && *env != 0) {
+            SetGamepadMappings(env);
+            log("gamepad: mappings from SDL_GAMECONTROLLERCONFIG loaded");
+        }
+        std::ifstream f(std::string(GetApplicationDirectory()) + "gamecontrollerdb.txt", std::ios::binary);
+        if (f) {
+            const std::string db((std::istreambuf_iterator<char>(f)), {});
+            SetGamepadMappings(db.c_str());
+            log("gamepad: gamecontrollerdb.txt loaded");
+        }
+    }
+    static std::string last = "?";
+    std::string now;
+    for (int g = 0; g < 4; ++g) {
+        if (!IsGamepadAvailable(g)) continue;
+        const char* name = GetGamepadName(g);
+        now += "  [" + std::to_string(g) + "] " + (name ? name : "?") + (glfwJoystickIsGamepad(g) ? " (gamepad)" : " (no mapping, ignored)");
+    }
+    if (now != last) {
+        last = now;
+        log("gamepad: joysticks:" + (now.empty() ? std::string(" none") : now));
+    }
+}
+bool padUsable(int g) { return IsGamepadAvailable(g) && glfwJoystickIsGamepad(g); }
 int activeGamepad(const Controls& c) {
+    padSetup();
     if (!c.gamepadEnabled || !padAllowed()) return -1;   // PORT (window focus): unfocused -> no gamepad by default
     if (c.gamepadIndex >= 0) return IsGamepadAvailable(c.gamepadIndex) ? c.gamepadIndex : -1;
-    for (int g = 0; g < 4; ++g) if (IsGamepadAvailable(g)) return g;
+    for (int g = 0; g < 4; ++g) if (padUsable(g)) return g;   // PORT: first joystick WITH a gamepad mapping
     return -1;
 }
 // Analog triggers: raylib reports L2/R2 as held only past the middle of the travel (axis > 0.1 in -1..1), so the

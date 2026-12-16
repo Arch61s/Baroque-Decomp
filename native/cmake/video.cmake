@@ -1,3 +1,8 @@
+if(NOT WIN32)
+  # Linux: system FFmpeg through pkg-config
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(BAROQUE_FFMPEG REQUIRED IMPORTED_TARGET libavcodec libavutil libswscale)
+else()
 # native/video: PSS cutscene demux (ours) + MPEG-2 decode through the local prebuilt FFmpeg.
 # FFmpeg is used as LGPL: only libavcodec/libavutil/libswscale, dynamically linked (import libs + DLLs copied next
 # to the EXE); no FFmpeg source is compiled in and no downloads are performed. Any FFmpeg 7.x shared (LGPL) Windows
@@ -44,11 +49,17 @@ foreach(dll ${_baroque_ffmpeg_dlls})
   endif()
 endforeach()
 
+endif()
 set(BAROQUE_VIDEO_SOURCES
     "${CMAKE_CURRENT_SOURCE_DIR}/video/pss_demux.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/video/movie_decoder.cpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/video/movie_player.cpp")
 
+if(NOT WIN32)
+function(baroque_video_attach target)
+  target_link_libraries(${target} PRIVATE PkgConfig::BAROQUE_FFMPEG)
+endfunction()
+else()
 # Links FFmpeg into `target` and copies the DLLs beside its EXE after every build.
 function(baroque_video_attach target)
   target_include_directories(${target} SYSTEM PRIVATE "${_baroque_ffmpeg_include}")
@@ -62,6 +73,7 @@ function(baroque_video_attach target)
       VERBATIM)
   endforeach()
 endfunction()
+endif()
 
 target_sources(Baroque-Native PRIVATE ${BAROQUE_VIDEO_SOURCES})
 baroque_video_attach(Baroque-Native)

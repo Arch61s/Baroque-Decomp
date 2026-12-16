@@ -88,6 +88,27 @@ The game is `build/release/Release/Baroque.exe`. Put your USA `.iso` next to it 
 
 Optional, made from your own extracted data: the window icon (`python tools/make_icon.py`).
 
+### Linux
+
+The port also builds and runs natively on Linux (X11 or XWayland, OpenGL 3.3). Use this instead of running `Baroque.exe` through Wine / Proton: there the window can stay black while the game runs in the background.
+
+Requirements: a C++17 compiler, CMake 3.20 or newer, pkg-config, the system FFmpeg development files (libavcodec, libavutil, libswscale) and the usual raylib / GLFW X11 packages. On Arch-based distributions:
+
+```bash
+sudo pacman -S --needed base-devel cmake git pkgconf ffmpeg libx11 libxrandr libxinerama libxcursor libxi mesa
+```
+
+On Debian / Ubuntu: `build-essential cmake git pkg-config libavcodec-dev libavutil-dev libswscale-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libgl1-mesa-dev`.
+
+```bash
+cmake -S native -B build/linux -DCMAKE_BUILD_TYPE=Release
+cmake --build build/linux --target Baroque-Native -j"$(nproc)"
+```
+
+The game is `build/linux/Baroque-Native`. Copy it into your game folder (next to `assets/`, `disc/` and `widescreen/` of the Windows release) and start it from there. An existing data folder set up by the Windows build is used as it is.
+
+Gamepads: the port takes the first joystick that has a gamepad mapping (on Linux many other devices also report as joysticks). The mappings Steam passes in `SDL_GAMECONTROLLERCONFIG` and an optional `gamecontrollerdb.txt` next to the game are loaded as well; every detected joystick is listed in `baroque.log` (`gamepad:` lines). A Steam Controller works without Steam (kernel driver `hid-steam`) or through Steam Input when the game is started from Steam.
+
 ## Repository layout
 
 | Folder | Contents |
